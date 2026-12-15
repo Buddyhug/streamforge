@@ -18,8 +18,14 @@ export function SourcesPage() {
   const [file, setFile] = useState<File | null>(null);
   const [selectedSourceId, setSelectedSourceId] = useState<string | null>(null);
   const [selectedCategoryId, setSelectedCategoryId] = useState<string>('');
+  const [langFilter, setLangFilter] = useState<string>('');
   const [channelQuery, setChannelQuery] = useState('');
   const [feedback, setFeedback] = useState<string | null>(null);
+
+  const languagesQuery = useQuery({
+    queryKey: ['languages'],
+    queryFn: api.listLanguages,
+  });
 
   const sourcesQuery = useQuery({
     queryKey: ['sources'],
@@ -33,10 +39,11 @@ export function SourcesPage() {
   });
 
   const channelsQuery = useQuery({
-    queryKey: ['source-channels', selectedSourceId, selectedCategoryId, channelQuery],
+    queryKey: ['source-channels', selectedSourceId, selectedCategoryId, langFilter, channelQuery],
     queryFn: () =>
       api.listSourceChannels(selectedSourceId!, {
         category_id: selectedCategoryId || undefined,
+        lang: langFilter || undefined,
         q: channelQuery || undefined,
         limit: 1000,
       }),
@@ -357,6 +364,18 @@ export function SourcesPage() {
               {(categoriesQuery.data?.categories ?? []).map((c) => (
                 <option key={c.id} value={c.id}>
                   {c.name} ({c.channel_count})
+                </option>
+              ))}
+            </select>
+            <select
+              value={langFilter}
+              onChange={(e) => setLangFilter(e.target.value)}
+              className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs text-white"
+            >
+              <option value="">All Languages</option>
+              {(languagesQuery.data?.languages ?? []).map((l) => (
+                <option key={l.code} value={l.code}>
+                  {l.name}
                 </option>
               ))}
             </select>

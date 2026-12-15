@@ -85,6 +85,7 @@ function healthDotClass(status?: string): string {
 export function GuidePage() {
   const [selectedLayoutId, setSelectedLayoutId] = useState<string>('');
   const [selectedGroupId, setSelectedGroupId] = useState<string>('');
+  const [langFilter, setLangFilter] = useState<string>('');
   const [hours, setHours] = useState<number>(6);
   const [offsetHours, setOffsetHours] = useState<number>(0);
   const [searchQ, setSearchQ] = useState<string>('');
@@ -109,6 +110,11 @@ export function GuidePage() {
     return () => window.clearInterval(id);
   }, []);
 
+  const languagesQuery = useQuery({
+    queryKey: ['languages'],
+    queryFn: api.listLanguages,
+  });
+
   const layoutsQuery = useQuery({
     queryKey: ['layouts'],
     queryFn: api.listLayouts,
@@ -118,12 +124,13 @@ export function GuidePage() {
   const activeLayoutId = selectedLayoutId || layouts[0]?.id || '';
 
   const guideQuery = useQuery({
-    queryKey: ['layout-guide', activeLayoutId, hours, offsetHours, selectedGroupId],
+    queryKey: ['layout-guide', activeLayoutId, hours, offsetHours, selectedGroupId, langFilter],
     queryFn: () =>
       api.getLayoutGuide(activeLayoutId, {
         hours,
         offsetHours,
         groupId: selectedGroupId || null,
+        lang: langFilter || undefined,
       }),
     enabled: Boolean(activeLayoutId),
   });
@@ -131,10 +138,11 @@ export function GuidePage() {
   const guide = guideQuery.data;
 
   const globalSearchQuery = useQuery({
-    queryKey: ['guide-global-search', activeLayoutId, globalQuery, globalLiveOnly],
+    queryKey: ['guide-global-search', activeLayoutId, globalQuery, langFilter, globalLiveOnly],
     queryFn: () =>
       api.searchLayoutGuide(activeLayoutId, {
         q: globalQuery || undefined,
+        lang: langFilter || undefined,
         liveOnly: globalLiveOnly,
       }),
     enabled: Boolean(activeLayoutId) && showGlobalSearch,
@@ -229,6 +237,19 @@ export function GuidePage() {
             {(guide?.groups ?? []).map((g) => (
               <option key={g.id} value={g.id}>
                 {g.name}
+              </option>
+            ))}
+          </select>
+
+          <select
+            value={langFilter}
+            onChange={(e) => setLangFilter(e.target.value)}
+            className="rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-white focus:border-indigo-500 focus:outline-none"
+          >
+            <option value="">All Languages</option>
+            {(languagesQuery.data?.languages ?? []).map((l) => (
+              <option key={l.code} value={l.code}>
+                {l.name}
               </option>
             ))}
           </select>

@@ -13,8 +13,15 @@ export function EPGPage() {
   const [file, setFile] = useState<File | null>(null);
   const [searchQ, setSearchQ] = useState('');
   const [countryFilter, setCountryFilter] = useState('');
+  const [langFilter, setLangFilter] = useState('');
+  const [presetLangFilter, setPresetLangFilter] = useState('');
   const [typeFilter, setTypeFilter] = useState('');
   const [feedback, setFeedback] = useState<string | null>(null);
+
+  const languagesQuery = useQuery({
+    queryKey: ['languages'],
+    queryFn: api.listLanguages,
+  });
 
   const epgSourcesQuery = useQuery({
     queryKey: ['epg-sources'],
@@ -22,8 +29,8 @@ export function EPGPage() {
   });
 
   const presetsQuery = useQuery({
-    queryKey: ['epg-presets'],
-    queryFn: api.listEPGPresets,
+    queryKey: ['epg-presets', presetLangFilter],
+    queryFn: () => api.listEPGPresets(presetLangFilter || undefined),
   });
 
   const installPresetMutation = useMutation({
@@ -46,11 +53,12 @@ export function EPGPage() {
   });
 
   const epgChannelsQuery = useQuery({
-    queryKey: ['epg-channels', searchQ, countryFilter, typeFilter],
+    queryKey: ['epg-channels', searchQ, countryFilter, langFilter, typeFilter],
     queryFn: () =>
       api.searchEPGChannels({
         q: searchQ || undefined,
         country: countryFilter || undefined,
+        lang: langFilter || undefined,
         epgType: typeFilter || undefined,
       }),
   });
@@ -146,6 +154,18 @@ export function EPGPage() {
               Add verified open `.xml.gz` regional guides in one click — StreamForge automatically trims them to only your selected channels and refreshes every 12h.
             </p>
           </div>
+          <select
+            value={presetLangFilter}
+            onChange={(e) => setPresetLangFilter(e.target.value)}
+            className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-white"
+          >
+            <option value="">All Languages</option>
+            {(languagesQuery.data?.languages ?? []).map((l) => (
+              <option key={l.code} value={l.code}>
+                {l.name}
+              </option>
+            ))}
+          </select>
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
@@ -159,7 +179,9 @@ export function EPGPage() {
                   <span className="rounded bg-indigo-500/15 border border-indigo-500/30 px-1.5 py-0.5 text-[10px] font-mono font-bold text-indigo-300">
                     {p.country_code}
                   </span>
-                  <span className="text-[10px] text-slate-500">{p.region}</span>
+                  <span className="text-[10px] text-slate-500">
+                    {p.language_name} • {p.region}
+                  </span>
                 </div>
                 <div className="text-xs font-semibold text-white leading-snug">{p.name}</div>
                 <p className="text-[11px] text-slate-400 leading-snug line-clamp-2">{p.description}</p>
@@ -359,6 +381,18 @@ export function EPGPage() {
               <option value="">All Sources</option>
               <option value="curated_api">Curated EPG Only</option>
               <option value="xmltv_url">External XMLTV Only</option>
+            </select>
+            <select
+              value={langFilter}
+              onChange={(e) => setLangFilter(e.target.value)}
+              className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-white"
+            >
+              <option value="">All Languages</option>
+              {(languagesQuery.data?.languages ?? []).map((l) => (
+                <option key={l.code} value={l.code}>
+                  {l.name}
+                </option>
+              ))}
             </select>
             <select
               value={countryFilter}

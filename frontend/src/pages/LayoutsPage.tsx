@@ -402,6 +402,7 @@ export function LayoutsPage() {
   // Provider channel picker state
   const [pickerSourceId, setPickerSourceId] = useState('');
   const [pickerCategoryId, setPickerCategoryId] = useState('');
+  const [pickerLang, setPickerLang] = useState('');
   const [pickerSearch, setPickerSearch] = useState('');
   const [pickedIds, setPickedIds] = useState<Set<string>>(new Set());
 
@@ -409,6 +410,12 @@ export function LayoutsPage() {
   const [mappingChannel, setMappingChannel] = useState<LayoutChannel | null>(null);
   const [epgSearchQ, setEpgSearchQ] = useState('');
   const [epgCountry, setEpgCountry] = useState('');
+  const [epgLang, setEpgLang] = useState('');
+
+  const languagesQuery = useQuery({
+    queryKey: ['languages'],
+    queryFn: api.listLanguages,
+  });
 
   const layoutsQuery = useQuery({
     queryKey: ['layouts'],
@@ -450,10 +457,11 @@ export function LayoutsPage() {
   });
 
   const pickerChannelsQuery = useQuery({
-    queryKey: ['picker-channels', pickerSourceId, pickerCategoryId, pickerSearch],
+    queryKey: ['picker-channels', pickerSourceId, pickerCategoryId, pickerLang, pickerSearch],
     queryFn: () =>
       api.listSourceChannels(pickerSourceId, {
         category_id: pickerCategoryId || undefined,
+        lang: pickerLang || undefined,
         q: pickerSearch || undefined,
         limit: 1000,
       }),
@@ -467,11 +475,12 @@ export function LayoutsPage() {
   });
 
   const epgPickerQuery = useQuery({
-    queryKey: ['epg-picker', epgSearchQ, epgCountry],
+    queryKey: ['epg-picker', epgSearchQ, epgCountry, epgLang],
     queryFn: () =>
       api.searchEPGChannels({
         q: epgSearchQ || undefined,
         country: epgCountry || undefined,
+        lang: epgLang || undefined,
       }),
     enabled: Boolean(mappingChannel),
   });
@@ -1412,6 +1421,20 @@ export function LayoutsPage() {
                 ))}
               </select>
 
+              <select
+                value={pickerLang}
+                onChange={(e) => setPickerLang(e.target.value)}
+                disabled={!pickerSourceId}
+                className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white disabled:opacity-40"
+              >
+                <option value="">All Languages</option>
+                {(languagesQuery.data?.languages ?? []).map((l) => (
+                  <option key={l.code} value={l.code}>
+                    {l.name}
+                  </option>
+                ))}
+              </select>
+
               <input
                 type="text"
                 value={pickerSearch}
@@ -1509,6 +1532,18 @@ export function LayoutsPage() {
                 {(epgCountriesQuery.data?.countries ?? []).map((c) => (
                   <option key={c.code} value={c.code}>
                     {c.code}
+                  </option>
+                ))}
+              </select>
+              <select
+                value={epgLang}
+                onChange={(e) => setEpgLang(e.target.value)}
+                className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-2 text-xs text-white"
+              >
+                <option value="">All Lang</option>
+                {(languagesQuery.data?.languages ?? []).map((l) => (
+                  <option key={l.code} value={l.code}>
+                    {l.name}
                   </option>
                 ))}
               </select>

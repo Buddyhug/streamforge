@@ -569,11 +569,19 @@ export interface StudioBackupSummary {
   channels_count: number;
 }
 
+export interface LanguageOption {
+  code: string;
+  name: string;
+  countries: string[];
+}
+
 export interface EPGPreset {
   id: string;
   name: string;
   region: string;
   country_code: string;
+  language: string;
+  language_name: string;
   description: string;
   url: string;
   already_added: boolean;

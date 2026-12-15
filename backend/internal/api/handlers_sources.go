@@ -437,6 +437,8 @@ func (s *Server) handleListSourceChannels(w http.ResponseWriter, r *http.Request
 	}
 
 	q := strings.TrimSpace(r.URL.Query().Get("q"))
+	langCode := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("lang")))
+	langOpt, hasLang := lookupLanguage(langCode)
 	var catID *uuid.UUID
 	if rawCat := strings.TrimSpace(r.URL.Query().Get("category_id")); rawCat != "" {
 		parsed, err := uuid.Parse(rawCat)
@@ -461,11 +463,18 @@ func (s *Server) handleListSourceChannels(w http.ResponseWriter, r *http.Request
 	err = s.pool.QueryRow(r.Context(), `
 		SELECT COUNT(*)
 		FROM provider_channels pc
+		LEFT JOIN provider_categories cat ON cat.id = pc.category_id
 		WHERE pc.source_id = $1
 		  AND pc.is_active = TRUE
 		  AND ($2::uuid IS NULL OR pc.category_id = $2)
 		  AND ($3 = '' OR pc.raw_name ILIKE '%' || $3 || '%' OR pc.tvg_id ILIKE '%' || $3 || '%')
-	`, sourceID, catID, q).Scan(&total)
+		  AND (
+		      $4 = FALSE
+		      OR LOWER(COALESCE(pc.language, '')) = $5
+		      OR LOWER(COALESCE(pc.tvg_id, '')) ~ $6
+		      OR LOWER(pc.raw_name || ' ' || COALESCE(cat.name, '')) ~ $7
+		  )
+	`, sourceID, catID, q, hasLang, langOpt.Code, langOpt.IDSuffix, langOpt.TagRegex).Scan(&total)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "db_error", "failed to count provider channels")
 		return
@@ -482,9 +491,15 @@ func (s *Server) handleListSourceChannels(w http.ResponseWriter, r *http.Request
 		  AND pc.is_active = TRUE
 		  AND ($2::uuid IS NULL OR pc.category_id = $2)
 		  AND ($3 = '' OR pc.raw_name ILIKE '%' || $3 || '%' OR pc.tvg_id ILIKE '%' || $3 || '%')
+		  AND (
+		      $6 = FALSE
+		      OR LOWER(COALESCE(pc.language, '')) = $7
+		      OR LOWER(COALESCE(pc.tvg_id, '')) ~ $8
+		      OR LOWER(pc.raw_name || ' ' || COALESCE(cat.name, '')) ~ $9
+		  )
 		ORDER BY pc.raw_name ASC
 		LIMIT $4 OFFSET $5
-	`, sourceID, catID, q, limit, offset)
+	`, sourceID, catID, q, limit, offset, hasLang, langOpt.Code, langOpt.IDSuffix, langOpt.TagRegex)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "db_error", "failed to list provider channels")
 		return

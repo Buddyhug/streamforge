@@ -102,6 +102,9 @@ func (s *Server) handleLayoutGuide(w http.ResponseWriter, r *http.Request) {
 		groupFilter = &gid
 	}
 
+	langCode := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("lang")))
+	langOpt, hasLang := lookupLanguage(langCode)
+
 	ctx := r.Context()
 
 	// Load layout formatting config + gap-filling settings
@@ -174,9 +177,16 @@ func (s *Server) handleLayoutGuide(w http.ResponseWriter, r *http.Request) {
 		  AND lc.is_hidden = FALSE
 		  AND lg.is_hidden = FALSE
 		  AND ($2::uuid IS NULL OR lc.layout_group_id = $2)
+		  AND (
+		      $3 = FALSE
+		      OR LOWER(COALESCE(ec.language, pc.language, '')) = $4
+		      OR UPPER(COALESCE(ec.country_code, '')) = ANY($5)
+		      OR LOWER(COALESCE(ec.xmltv_id, pc.tvg_id, '')) ~ $6
+		      OR LOWER(lc.custom_name || ' ' || lg.name || ' ' || pc.raw_name) ~ $7
+		  )
 		ORDER BY lg.sort_order ASC, lc.sort_order ASC, lc.channel_number ASC NULLS LAST, lc.xc_stream_id ASC
 		LIMIT 250
-	`, layoutID, groupFilter)
+	`, layoutID, groupFilter, hasLang, langOpt.Code, langOpt.Countries, langOpt.IDSuffix, langOpt.TagRegex)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "db_error", "failed to load guide channels")
 		return

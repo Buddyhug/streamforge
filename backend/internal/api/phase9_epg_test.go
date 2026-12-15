@@ -239,4 +239,36 @@ func TestPhase9EPGExperienceUpgrades(t *testing.T) {
 	if searchBody.Total != 1 || searchBody.Results[0].Title != "Championship Live" {
 		t.Fatalf("unexpected guide search results: %+v", searchBody)
 	}
+
+	// 8. Test Language Filtering (?lang=es & ?lang=en) across Presets, EPG, Sources & Guide
+	langsRes := doReq(http.MethodGet, "/api/v1/languages", nil)
+	if langsRes.Code != http.StatusOK || !strings.Contains(langsRes.Body.String(), `"Spanish`) {
+		t.Fatalf("GET /languages failed: %d %s", langsRes.Code, langsRes.Body.String())
+	}
+	esPresetsRes := doReq(http.MethodGet, "/api/v1/epg/presets?lang=es", nil)
+	var esPresets struct {
+		Presets []EPGPreset `json:"presets"`
+	}
+	_ = json.Unmarshal(esPresetsRes.Body.Bytes(), &esPresets)
+	if len(esPresets.Presets) < 2 {
+		t.Fatalf("expected >= 2 Spanish EPG presets, got %d", len(esPresets.Presets))
+	}
+	for _, p := range esPresets.Presets {
+		if p.Language != "es" {
+			t.Fatalf("expected only language=es presets, got %+v", p)
+		}
+	}
+
+	// Insert a Spanish channel & an English channel in source and verify ?lang=es vs ?lang=en
+	_, _ = pool.Exec(ctx, `INSERT INTO provider_channels (source_id, external_id, raw_name, normalized_name, stream_url_enc, is_active) VALUES ($1, 'p9-es', 'ES | LaLiga TV FHD', 'laliga tv', $2, TRUE)`, srcID, sEnc)
+	_, _ = pool.Exec(ctx, `INSERT INTO provider_channels (source_id, external_id, raw_name, normalized_name, stream_url_enc, is_active) VALUES ($1, 'p9-en', 'US | NBC News HD', 'nbc news', $2, TRUE)`, srcID, sEnc)
+
+	esSrcRes := doReq(http.MethodGet, "/api/v1/sources/"+srcID.String()+"/channels?lang=es", nil)
+	if esSrcRes.Code != http.StatusOK || !strings.Contains(esSrcRes.Body.String(), "LaLiga TV") || strings.Contains(esSrcRes.Body.String(), "NBC News") {
+		t.Fatalf("expected ?lang=es to return LaLiga TV and exclude NBC News, got %d %s", esSrcRes.Code, esSrcRes.Body.String())
+	}
+	enSrcRes := doReq(http.MethodGet, "/api/v1/sources/"+srcID.String()+"/channels?lang=en", nil)
+	if enSrcRes.Code != http.StatusOK || !strings.Contains(enSrcRes.Body.String(), "NBC News") || strings.Contains(enSrcRes.Body.String(), "LaLiga TV") {
+		t.Fatalf("expected ?lang=en to return NBC News and exclude LaLiga TV, got %d %s", enSrcRes.Code, enSrcRes.Body.String())
+	}
 }

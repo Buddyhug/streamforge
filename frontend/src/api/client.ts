@@ -25,6 +25,7 @@ import type {
   FormatRule,
   GuideSearchHit,
   HealthCheckResult,
+  LanguageOption,
   Layout,
   LayoutChannel,
   LayoutGroup,
@@ -113,6 +114,7 @@ export const api = {
       method: 'POST',
     }),
   getDashboard: () => request<DashboardResponse>('/api/v1/dashboard'),
+  listLanguages: () => request<{ languages: LanguageOption[] }>('/api/v1/languages'),
 
   // Logos
   uploadLogo: (file: File) => {
@@ -179,11 +181,12 @@ export const api = {
     }>(`/api/v1/sources/${sourceId}/xc-vod-categories`),
   listSourceChannels: (
     sourceId: string,
-    params: { q?: string; category_id?: string; page?: number; limit?: number },
+    params: { q?: string; category_id?: string; lang?: string; page?: number; limit?: number },
   ) => {
     const sp = new URLSearchParams();
     if (params.q) sp.set('q', params.q);
     if (params.category_id) sp.set('category_id', params.category_id);
+    if (params.lang) sp.set('lang', params.lang);
     if (params.page) sp.set('page', String(params.page));
     if (params.limit) sp.set('limit', String(params.limit));
     return request<{ channels: ProviderChannel[]; total: number; page: number; limit: number }>(
@@ -220,10 +223,17 @@ export const api = {
       method: 'POST',
     }),
   listEPGCountries: () => request<{ countries: EPGCountry[] }>('/api/v1/epg/countries'),
-  searchEPGChannels: (params: { q?: string; country?: string; sourceId?: string; epgType?: string }) => {
+  searchEPGChannels: (params: {
+    q?: string;
+    country?: string;
+    lang?: string;
+    sourceId?: string;
+    epgType?: string;
+  }) => {
     const sp = new URLSearchParams();
     if (params.q) sp.set('q', params.q);
     if (params.country) sp.set('country', params.country);
+    if (params.lang) sp.set('lang', params.lang);
     if (params.sourceId) sp.set('source_id', params.sourceId);
     if (params.epgType) sp.set('epg_type', params.epgType);
     sp.set('limit', '150');
@@ -565,12 +575,13 @@ export const api = {
     }),
   getLayoutGuide: (
     layoutId: string,
-    opts: { hours?: number; offsetHours?: number; groupId?: string | null } = {},
+    opts: { hours?: number; offsetHours?: number; groupId?: string | null; lang?: string } = {},
   ) => {
     const params = new URLSearchParams();
     if (opts.hours) params.set('hours', String(opts.hours));
     if (opts.offsetHours) params.set('offset_hours', String(opts.offsetHours));
     if (opts.groupId) params.set('group_id', opts.groupId);
+    if (opts.lang) params.set('lang', opts.lang);
     const qs = params.toString();
     return request<LayoutGuideResponse>(`/api/v1/layouts/${layoutId}/guide${qs ? `?${qs}` : ''}`);
   },
@@ -696,7 +707,10 @@ export const api = {
     }),
 
   // EPG Experience Pro: Regional Presets, Health Queue, Global Guide Search & TVMaze Posters
-  listEPGPresets: () => request<{ presets: EPGPreset[] }>('/api/v1/epg/presets'),
+  listEPGPresets: (lang?: string) =>
+    request<{ presets: EPGPreset[] }>(
+      `/api/v1/epg/presets${lang ? `?lang=${encodeURIComponent(lang)}` : ''}`,
+    ),
   installEPGPreset: (presetId: string) =>
     request<{ epg_source_id: string; name: string; created: boolean; sync_queued: boolean }>(
       `/api/v1/epg/presets/${encodeURIComponent(presetId)}/install`,
@@ -706,11 +720,12 @@ export const api = {
     request<EPGHealthReport>(`/api/v1/layouts/${layoutId}/epg/health`),
   searchLayoutGuide: (
     layoutId: string,
-    opts: { q?: string; genre?: string; liveOnly?: boolean } = {},
+    opts: { q?: string; genre?: string; lang?: string; liveOnly?: boolean } = {},
   ) => {
     const params = new URLSearchParams();
     if (opts.q) params.set('q', opts.q);
     if (opts.genre) params.set('genre', opts.genre);
+    if (opts.lang) params.set('lang', opts.lang);
     if (opts.liveOnly) params.set('live_only', 'true');
     const qs = params.toString();
     return request<{ query: string; results: GuideSearchHit[]; total: number }>(

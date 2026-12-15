@@ -19,6 +19,8 @@ type EPGPreset struct {
 	Name         string `json:"name"`
 	Region       string `json:"region"`
 	CountryCode  string `json:"country_code"`
+	Language     string `json:"language"`
+	LanguageName string `json:"language_name"`
 	Description  string `json:"description"`
 	URL          string `json:"url"`
 	AlreadyAdded bool   `json:"already_added"`
@@ -26,88 +28,159 @@ type EPGPreset struct {
 
 var publicEPGPresets = []EPGPreset{
 	{
-		ID:          "epgshare01-us",
-		Name:        "EPGShare01 — United States",
-		Region:      "North America",
-		CountryCode: "US",
-		Description: "Comprehensive US broadcast, cable, news, and sports XMLTV guide (.xml.gz).",
-		URL:         "https://epgshare01.online/epgshare01/epg_ripper_US1.xml.gz",
+		ID:           "epgshare01-us",
+		Name:         "EPGShare01 — United States",
+		Region:       "North America",
+		CountryCode:  "US",
+		Language:     "en",
+		LanguageName: "English",
+		Description:  "Comprehensive US broadcast, cable, news, and sports XMLTV guide (.xml.gz).",
+		URL:          "https://epgshare01.online/epgshare01/epg_ripper_US1.xml.gz",
 	},
 	{
-		ID:          "epgshare01-us-locals",
-		Name:        "EPGShare01 — US Locals",
-		Region:      "North America",
-		CountryCode: "US",
-		Description: "US local ABC, CBS, NBC, FOX, and PBS affiliates across major DMAs.",
-		URL:         "https://epgshare01.online/epgshare01/epg_ripper_US_LOCALS2.xml.gz",
+		ID:           "epgshare01-us-locals",
+		Name:         "EPGShare01 — US Locals",
+		Region:       "North America",
+		CountryCode:  "US",
+		Language:     "en",
+		LanguageName: "English",
+		Description:  "US local ABC, CBS, NBC, FOX, and PBS affiliates across major DMAs.",
+		URL:          "https://epgshare01.online/epgshare01/epg_ripper_US_LOCALS2.xml.gz",
 	},
 	{
-		ID:          "epgshare01-us-sports",
-		Name:        "EPGShare01 — US Sports",
-		Region:      "Sports",
-		CountryCode: "US",
-		Description: "Dedicated sports networks, regional sports (RSNs), and league channels.",
-		URL:         "https://epgshare01.online/epgshare01/epg_ripper_US_SPORTS1.xml.gz",
+		ID:           "epgshare01-us-sports",
+		Name:         "EPGShare01 — US Sports",
+		Region:       "Sports",
+		CountryCode:  "US",
+		Language:     "en",
+		LanguageName: "English",
+		Description:  "Dedicated sports networks, regional sports (RSNs), and league channels.",
+		URL:          "https://epgshare01.online/epgshare01/epg_ripper_US_SPORTS1.xml.gz",
 	},
 	{
-		ID:          "epgshare01-uk",
-		Name:        "EPGShare01 — United Kingdom",
-		Region:      "Europe",
-		CountryCode: "UK",
-		Description: "UK Freeview, Sky, TNT Sports, BBC, ITV, and Channel 4 listings.",
-		URL:         "https://epgshare01.online/epgshare01/epg_ripper_UK1.xml.gz",
+		ID:           "epgshare01-uk",
+		Name:         "EPGShare01 — United Kingdom",
+		Region:       "Europe",
+		CountryCode:  "UK",
+		Language:     "en",
+		LanguageName: "English",
+		Description:  "UK Freeview, Sky, TNT Sports, BBC, ITV, and Channel 4 listings.",
+		URL:          "https://epgshare01.online/epgshare01/epg_ripper_UK1.xml.gz",
 	},
 	{
-		ID:          "epgshare01-ca",
-		Name:        "EPGShare01 — Canada",
-		Region:      "North America",
-		CountryCode: "CA",
-		Description: "Canadian national & regional channels including TSN, Sportsnet, CBC, and CTV.",
-		URL:         "https://epgshare01.online/epgshare01/epg_ripper_CA1.xml.gz",
+		ID:           "epgshare01-ca",
+		Name:         "EPGShare01 — Canada",
+		Region:       "North America",
+		CountryCode:  "CA",
+		Language:     "en",
+		LanguageName: "English",
+		Description:  "Canadian national & regional channels including TSN, Sportsnet, CBC, and CTV.",
+		URL:          "https://epgshare01.online/epgshare01/epg_ripper_CA1.xml.gz",
 	},
 	{
-		ID:          "epgshare01-au",
-		Name:        "EPGShare01 — Australia",
-		Region:      "Oceania",
-		CountryCode: "AU",
-		Description: "Australian free-to-air and Foxtel / Kayo sports and entertainment guides.",
-		URL:         "https://epgshare01.online/epgshare01/epg_ripper_AU1.xml.gz",
+		ID:           "epgshare01-au",
+		Name:         "EPGShare01 — Australia",
+		Region:       "Oceania",
+		CountryCode:  "AU",
+		Language:     "en",
+		LanguageName: "English",
+		Description:  "Australian free-to-air and Foxtel / Kayo sports and entertainment guides.",
+		URL:          "https://epgshare01.online/epgshare01/epg_ripper_AU1.xml.gz",
 	},
 	{
-		ID:          "epgshare01-de",
-		Name:        "EPGShare01 — Germany",
-		Region:      "Europe",
-		CountryCode: "DE",
-		Description: "German ARD, ZDF, RTL, Sky DE, and DAZN guide schedules.",
-		URL:         "https://epgshare01.online/epgshare01/epg_ripper_DE1.xml.gz",
+		ID:           "epgshare01-es",
+		Name:         "EPGShare01 — Spain",
+		Region:       "Europe",
+		CountryCode:  "ES",
+		Language:     "es",
+		LanguageName: "Spanish",
+		Description:  "Spanish TDT, Movistar+, and LaLiga TV channel listings.",
+		URL:          "https://epgshare01.online/epgshare01/epg_ripper_ES1.xml.gz",
 	},
 	{
-		ID:          "epgshare01-fr",
-		Name:        "EPGShare01 — France",
-		Region:      "Europe",
-		CountryCode: "FR",
-		Description: "French TNT, Canal+, and beIN Sports FR XMLTV schedules.",
-		URL:         "https://epgshare01.online/epgshare01/epg_ripper_FR1.xml.gz",
+		ID:           "epgshare01-mx",
+		Name:         "EPGShare01 — Mexico",
+		Region:       "Latin America",
+		CountryCode:  "MX",
+		Language:     "es",
+		LanguageName: "Spanish",
+		Description:  "Mexican national, sports, and cable XMLTV listings.",
+		URL:          "https://epgshare01.online/epgshare01/epg_ripper_MX1.xml.gz",
 	},
 	{
-		ID:          "epgshare01-es",
-		Name:        "EPGShare01 — Spain",
-		Region:      "Europe",
-		CountryCode: "ES",
-		Description: "Spanish TDT, Movistar+, and LaLiga TV channel listings.",
-		URL:         "https://epgshare01.online/epgshare01/epg_ripper_ES1.xml.gz",
+		ID:           "epgshare01-ar",
+		Name:         "EPGShare01 — Argentina / LATAM",
+		Region:       "Latin America",
+		CountryCode:  "AR",
+		Language:     "es",
+		LanguageName: "Spanish",
+		Description:  "Argentine and Latin American Spanish-language sports, news, and entertainment.",
+		URL:          "https://epgshare01.online/epgshare01/epg_ripper_AR1.xml.gz",
 	},
 	{
-		ID:          "epgshare01-mx",
-		Name:        "EPGShare01 — Mexico",
-		Region:      "Latin America",
-		CountryCode: "MX",
-		Description: "Mexican national, sports, and cable XMLTV listings.",
-		URL:         "https://epgshare01.online/epgshare01/epg_ripper_MX1.xml.gz",
+		ID:           "epgshare01-fr",
+		Name:         "EPGShare01 — France",
+		Region:       "Europe",
+		CountryCode:  "FR",
+		Language:     "fr",
+		LanguageName: "French",
+		Description:  "French TNT, Canal+, and beIN Sports FR XMLTV schedules.",
+		URL:          "https://epgshare01.online/epgshare01/epg_ripper_FR1.xml.gz",
+	},
+	{
+		ID:           "epgshare01-de",
+		Name:         "EPGShare01 — Germany",
+		Region:       "Europe",
+		CountryCode:  "DE",
+		Language:     "de",
+		LanguageName: "German",
+		Description:  "German ARD, ZDF, RTL, Sky DE, and DAZN guide schedules.",
+		URL:          "https://epgshare01.online/epgshare01/epg_ripper_DE1.xml.gz",
+	},
+	{
+		ID:           "epgshare01-it",
+		Name:         "EPGShare01 — Italy",
+		Region:       "Europe",
+		CountryCode:  "IT",
+		Language:     "it",
+		LanguageName: "Italian",
+		Description:  "Italian RAI, Mediaset, Sky Italia, and DAZN IT listings.",
+		URL:          "https://epgshare01.online/epgshare01/epg_ripper_IT1.xml.gz",
+	},
+	{
+		ID:           "epgshare01-br",
+		Name:         "EPGShare01 — Brazil",
+		Region:       "Latin America",
+		CountryCode:  "BR",
+		Language:     "pt",
+		LanguageName: "Portuguese",
+		Description:  "Brazilian Globo, SporTV, ESPN Brasil, and Premiere channels.",
+		URL:          "https://epgshare01.online/epgshare01/epg_ripper_BR1.xml.gz",
+	},
+	{
+		ID:           "epgshare01-pt",
+		Name:         "EPGShare01 — Portugal",
+		Region:       "Europe",
+		CountryCode:  "PT",
+		Language:     "pt",
+		LanguageName: "Portuguese",
+		Description:  "Portuguese RTP, SIC, TVI, and Sport TV listings.",
+		URL:          "https://epgshare01.online/epgshare01/epg_ripper_PT1.xml.gz",
+	},
+	{
+		ID:           "epgshare01-nl",
+		Name:         "EPGShare01 — Netherlands",
+		Region:       "Europe",
+		CountryCode:  "NL",
+		Language:     "nl",
+		LanguageName: "Dutch",
+		Description:  "Dutch NPO, RTL, Ziggo Sport, and ESPN NL listings.",
+		URL:          "https://epgshare01.online/epgshare01/epg_ripper_NL1.xml.gz",
 	},
 }
 
 func (s *Server) handleListEPGPresets(w http.ResponseWriter, r *http.Request) {
+	langFilter := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("lang")))
 	existing := make(map[string]bool)
 	if rows, err := s.pool.Query(r.Context(), `SELECT name FROM epg_sources`); err == nil {
 		for rows.Next() {
@@ -119,10 +192,13 @@ func (s *Server) handleListEPGPresets(w http.ResponseWriter, r *http.Request) {
 		rows.Close()
 	}
 
-	out := make([]EPGPreset, len(publicEPGPresets))
-	for i, p := range publicEPGPresets {
+	out := make([]EPGPreset, 0, len(publicEPGPresets))
+	for _, p := range publicEPGPresets {
+		if langFilter != "" && p.Language != langFilter {
+			continue
+		}
 		p.AlreadyAdded = existing[strings.ToLower(p.Name)]
-		out[i] = p
+		out = append(out, p)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"presets": out})
 }
@@ -385,6 +461,8 @@ func (s *Server) handleSearchLayoutGuide(w http.ResponseWriter, r *http.Request)
 	q := strings.TrimSpace(r.URL.Query().Get("q"))
 	genre := strings.TrimSpace(r.URL.Query().Get("genre"))
 	liveOnly := strings.EqualFold(r.URL.Query().Get("live_only"), "true")
+	langCode := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("lang")))
+	langOpt, hasLang := lookupLanguage(langCode)
 
 	now := time.Now().UTC()
 	horizon := now.Add(72 * time.Hour)
@@ -401,6 +479,7 @@ func (s *Server) handleSearchLayoutGuide(w http.ResponseWriter, r *http.Request)
 		FROM layout_channels lc
 		JOIN layout_groups lg ON lg.id = lc.layout_group_id
 		JOIN provider_channels pc ON pc.id = lc.provider_channel_id
+		LEFT JOIN epg_channels ec ON ec.id = lc.epg_channel_id
 		JOIN epg_programmes ep ON (ep.epg_channel_id = lc.epg_channel_id OR ep.epg_channel_id = lc.fallback_epg_channel_id)
 		WHERE lc.layout_id = $1
 		  AND lc.is_hidden = FALSE
@@ -410,9 +489,16 @@ func (s *Server) handleSearchLayoutGuide(w http.ResponseWriter, r *http.Request)
 		  AND ($4 = '' OR ep.title ILIKE '%' || $4 || '%' OR COALESCE(ep.sub_title, '') ILIKE '%' || $4 || '%' OR COALESCE(ep.description, '') ILIKE '%' || $4 || '%' OR lc.custom_name ILIKE '%' || $4 || '%')
 		  AND ($5 = '' OR COALESCE(ep.category, '') ILIKE '%' || $5 || '%')
 		  AND ($6 = FALSE OR ep.is_live = TRUE)
+		  AND (
+		      $7 = FALSE
+		      OR LOWER(COALESCE(ec.language, pc.language, '')) = $8
+		      OR UPPER(COALESCE(ec.country_code, '')) = ANY($9)
+		      OR LOWER(COALESCE(ec.xmltv_id, pc.tvg_id, '')) ~ $10
+		      OR LOWER(lc.custom_name || ' ' || lg.name || ' ' || pc.raw_name) ~ $11
+		  )
 		ORDER BY (CASE WHEN ep.start_time <= $2 AND ep.stop_time > $2 THEN 0 ELSE 1 END), ep.start_time ASC
 		LIMIT 60
-	`, layoutID, now, horizon, q, genre, liveOnly)
+	`, layoutID, now, horizon, q, genre, liveOnly, hasLang, langOpt.Code, langOpt.Countries, langOpt.IDSuffix, langOpt.TagRegex)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "db_error", "failed to search guide programmes")
 		return

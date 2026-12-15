@@ -266,6 +266,8 @@ func (s *Server) handleSearchEPGChannels(w http.ResponseWriter, r *http.Request)
 	q := strings.TrimSpace(r.URL.Query().Get("q"))
 	country := strings.ToUpper(strings.TrimSpace(r.URL.Query().Get("country")))
 	epgType := strings.TrimSpace(r.URL.Query().Get("epg_type"))
+	langCode := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("lang")))
+	langOpt, hasLang := lookupLanguage(langCode)
 	var sourceID *uuid.UUID
 	if raw := strings.TrimSpace(r.URL.Query().Get("source_id")); raw != "" {
 		parsed, err := uuid.Parse(raw)
@@ -288,12 +290,19 @@ func (s *Server) handleSearchEPGChannels(w http.ResponseWriter, r *http.Request)
 		  AND ($2 = '' OR UPPER(COALESCE(ec.country_code, '')) = $2)
 		  AND ($3 = '' OR es.epg_type = $3)
 		  AND ($4 = '' OR ec.xmltv_id ILIKE '%' || $4 || '%' OR ec.display_name ILIKE '%' || $4 || '%' OR ec.normalized_name % LOWER($4))
+		  AND (
+		      $6 = FALSE
+		      OR LOWER(COALESCE(ec.language, '')) = $7
+		      OR UPPER(COALESCE(ec.country_code, '')) = ANY($8)
+		      OR LOWER(ec.xmltv_id) ~ $9
+		      OR LOWER(ec.display_name || ' ' || es.name) ~ $10
+		  )
 		ORDER BY
 			CASE WHEN $4 <> '' AND LOWER(ec.xmltv_id) = LOWER($4) THEN 0 ELSE 1 END,
 			similarity(ec.normalized_name, LOWER($4)) DESC,
 			ec.display_name ASC
 		LIMIT $5
-	`, sourceID, country, epgType, q, limit)
+	`, sourceID, country, epgType, q, limit, hasLang, langOpt.Code, langOpt.Countries, langOpt.IDSuffix, langOpt.TagRegex)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "db_error", "failed to search epg channels")
 		return

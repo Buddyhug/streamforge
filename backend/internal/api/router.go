@@ -135,6 +135,7 @@ func (s *Server) Router() http.Handler {
 			r.Post("/auth/change-password", s.handleChangePassword)
 			r.Post("/auth/rotate-xc-password", s.handleRotateXCPassword)
 			r.Get("/dashboard", s.handleDashboard)
+			r.Get("/languages", s.handleListLanguages)
 
 			// Logos, Built-in Logo Pack Library & Custom Logo Pack Importer
 			r.Post("/logos/upload", s.handleUploadLogo)
