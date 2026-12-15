@@ -142,15 +142,19 @@ export function SourcesPage() {
 
   return (
     <div className="space-y-6">
-      <div>
-        <h2 className="text-2xl font-bold text-white">IPTV Sources</h2>
-        <p className="text-sm text-slate-400">
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+        <div className="mb-1 text-[10px] font-semibold uppercase tracking-[.16em] text-indigo-300">Build / Providers</div>
+        <h2 className="text-2xl font-bold tracking-tight text-white">IPTV Sources</h2>
+        <p className="mt-1 max-w-2xl text-sm text-slate-400">
           Connect unlimited M3U playlists and Xtream Codes (XC) providers. Credentials are encrypted at rest with AES-256-GCM.
         </p>
+        </div>
+        <div className="rounded-full border border-emerald-400/15 bg-emerald-400/[.06] px-3 py-1.5 text-xs text-emerald-300">Encrypted credentials</div>
       </div>
 
       {/* Add Source Card */}
-      <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-5">
+      <div className="app-panel p-5">
         <div className="flex flex-wrap gap-2 mb-4">
           {(
             [
@@ -165,8 +169,8 @@ export function SourcesPage() {
               onClick={() => setMode(val)}
               className={`px-3.5 py-1.5 rounded-lg text-xs font-medium transition ${
                 mode === val
-                  ? 'bg-indigo-600 text-white'
-                  : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                  ? 'bg-indigo-500/20 text-indigo-100 ring-1 ring-inset ring-indigo-400/30'
+                  : 'bg-white/[.04] text-slate-400 hover:bg-white/[.08] hover:text-slate-200'
               }`}
             >
               {label}
@@ -181,7 +185,7 @@ export function SourcesPage() {
             value={name}
             onChange={(e) => setName(e.target.value)}
             required={mode !== 'm3u_file'}
-            className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white focus:border-indigo-500 focus:outline-none"
+            className="rounded-lg border border-white/[.12] bg-slate-950/80 px-3 py-2 text-sm text-white placeholder:text-slate-600 focus:border-indigo-500 focus:outline-none"
           />
 
           {mode !== 'm3u_file' ? (
@@ -191,7 +195,7 @@ export function SourcesPage() {
               value={baseUrl}
               onChange={(e) => setBaseUrl(e.target.value)}
               required
-              className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white focus:border-indigo-500 focus:outline-none"
+              className="rounded-lg border border-white/[.12] bg-slate-950/80 px-3 py-2 text-sm text-white placeholder:text-slate-600 focus:border-indigo-500 focus:outline-none"
             />
           ) : (
             <label className="flex items-center gap-2 rounded-lg border border-dashed border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-300 cursor-pointer hover:border-indigo-500">
