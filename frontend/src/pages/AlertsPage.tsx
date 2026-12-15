@@ -126,7 +126,7 @@ export function AlertsPage() {
               required
               value={name}
               onChange={(e) => setName(e.target.value)}
-              placeholder="Alert Label (e.g. Ops Discord)"
+              placeholder="Label (e.g. Ops Discord)"
               className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white focus:border-indigo-500 focus:outline-none"
             />
             <input

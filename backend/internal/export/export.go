@@ -454,6 +454,8 @@ func FormatProgrammeLines(p XMLTVProgrammeRow, cfg EPGFormatConfig) (string, str
 	line2 := ""
 	if cfg.TwoLineTitle && cfg.SecondLineTemplate != "" {
 		line2 = strings.TrimSpace(renderTemplate(cfg.SecondLineTemplate, p))
+		// Strip dangling separators when one or both template fields (e.g. "{{episode_num}} - {{sub_title}}") were empty
+		line2 = strings.TrimSpace(strings.Trim(line2, "-•|:–—"))
 	}
 	return line1, line2
 }

@@ -198,11 +198,11 @@ function SortableChannelRow({
         transition,
         zIndex: isDragging ? 30 : 1,
       }}
-      className={`grid grid-cols-12 items-center px-2.5 border-b border-slate-900 text-xs ${
+      className={`grid grid-cols-12 items-center gap-1.5 px-2.5 border-b border-slate-900 text-xs ${
         isDragging ? 'bg-slate-800 shadow-lg' : 'bg-slate-950 hover:bg-slate-900/60'
       } ${channel.is_hidden ? 'opacity-50' : ''}`}
     >
-      <div className="col-span-4 flex items-center gap-2 min-w-0 pr-2">
+      <div className="col-span-3 flex items-center gap-1.5 min-w-0">
         <input type="checkbox" checked={checked} onChange={onToggleSelect} />
         {canDrag && (
           <button
@@ -276,7 +276,7 @@ function SortableChannelRow({
         )}
       </div>
 
-      <div className="col-span-1 pr-2">
+      <div className="col-span-1 min-w-0">
         <input
           type="number"
           defaultValue={channel.channel_number ?? ''}
@@ -289,13 +289,13 @@ function SortableChannelRow({
             }
           }}
           placeholder="#"
-          className="w-14 rounded border border-slate-800 bg-slate-900 px-1.5 py-0.5 text-[11px] font-mono text-slate-200 focus:border-indigo-500 focus:outline-none"
+          className="w-full max-w-[56px] rounded border border-slate-800 bg-slate-900 px-1.5 py-0.5 text-[11px] font-mono text-slate-200 focus:border-indigo-500 focus:outline-none"
         />
       </div>
 
-      <div className="col-span-2 truncate text-slate-400 pr-2">{channel.source_name}</div>
+      <div className="col-span-2 truncate text-slate-400">{channel.source_name}</div>
 
-      <div className="col-span-2 truncate pr-2">
+      <div className="col-span-2 truncate">
         <button
           type="button"
           onClick={onOpenEPG}
@@ -306,7 +306,7 @@ function SortableChannelRow({
         </button>
       </div>
 
-      <div className="col-span-1 pr-2">
+      <div className="col-span-1 min-w-0">
         <input
           type="number"
           step={30}
@@ -319,11 +319,11 @@ function SortableChannelRow({
             }
           }}
           title="EPG time-shift offset (minutes)"
-          className="w-14 rounded border border-slate-800 bg-slate-900 px-1.5 py-0.5 text-[11px] font-mono text-slate-300 focus:border-indigo-500 focus:outline-none"
+          className="w-full max-w-[52px] rounded border border-slate-800 bg-slate-900 px-1.5 py-0.5 text-[11px] font-mono text-slate-300 focus:border-indigo-500 focus:outline-none"
         />
       </div>
 
-      <div className="col-span-2 flex items-center justify-end gap-1">
+      <div className="col-span-3 flex items-center justify-end gap-1 shrink-0">
         <button
           type="button"
           onClick={onPlayPreview}
@@ -1065,8 +1065,8 @@ export function LayoutsPage() {
             </div>
 
             {/* Grid Header */}
-            <div className="grid grid-cols-12 items-center px-2.5 py-2 text-[11px] font-semibold uppercase tracking-wider text-slate-400 border-b border-slate-800">
-              <div className="col-span-4 flex items-center gap-2">
+            <div className="grid grid-cols-12 items-center gap-1.5 px-2.5 py-2 text-[11px] font-semibold uppercase tracking-wider text-slate-400 border-b border-slate-800">
+              <div className="col-span-3 flex items-center gap-1.5">
                 <input
                   type="checkbox"
                   checked={channels.length > 0 && selectedChannelIds.size === channels.length}
@@ -1083,8 +1083,8 @@ export function LayoutsPage() {
               <div className="col-span-1">Ch #</div>
               <div className="col-span-2">Source</div>
               <div className="col-span-2">EPG ID</div>
-              <div className="col-span-1">Shift (m)</div>
-              <div className="col-span-2 text-right">Actions</div>
+              <div className="col-span-1">Shift</div>
+              <div className="col-span-3 text-right">Actions</div>
             </div>
 
             <div

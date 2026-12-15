@@ -418,7 +418,7 @@ export function DashboardPage({ user, onUserUpdated, onNavigate }: DashboardPage
                 minLength={8}
                 value={newPassword}
                 onChange={(e) => setNewPassword(e.target.value)}
-                placeholder="New password (8+ chars)"
+                placeholder="New password (8+)"
                 className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-white focus:border-indigo-500 focus:outline-none"
               />
               <input
