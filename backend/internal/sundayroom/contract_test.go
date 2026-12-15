@@ -32,3 +32,11 @@ func TestAcknowledgementStatuses(t *testing.T) {
 		}
 	}
 }
+
+func TestManifestValidateRejectsInvalidProgramRange(t *testing.T) {
+	now := time.Date(2026, time.January, 2, 3, 4, 5, 0, time.UTC)
+	manifest := NewManifest("rev-1", "publish-1", now, []Channel{{ID: "news", Name: "News", Programs: []Program{{ID: "p1", Title: "Morning", StartsAt: now, EndsAt: now}}}})
+	if err := manifest.Validate(); err == nil {
+		t.Fatal("expected invalid program range to be rejected")
+	}
+}

@@ -3,7 +3,11 @@
 // credential logic.
 package sundayroom
 
-import "time"
+import (
+	"fmt"
+	"strings"
+	"time"
+)
 
 const ManifestVersion = "2026-01"
 
@@ -39,6 +43,26 @@ type Acknowledgement struct {
 	Status      string `json:"status"`
 	Message     string `json:"message,omitempty"`
 	Idempotency string `json:"idempotency_key"`
+}
+
+func (m Manifest) Validate() error {
+	if m.Version != ManifestVersion || strings.TrimSpace(m.Revision) == "" || strings.TrimSpace(m.Idempotency) == "" {
+		return fmt.Errorf("manifest version, revision, or idempotency key is invalid")
+	}
+	if m.PublishedAt.IsZero() {
+		return fmt.Errorf("manifest published_at is required")
+	}
+	for _, channel := range m.Channels {
+		if strings.TrimSpace(channel.ID) == "" || strings.TrimSpace(channel.Name) == "" {
+			return fmt.Errorf("manifest channel id and name are required")
+		}
+		for _, program := range channel.Programs {
+			if strings.TrimSpace(program.ID) == "" || strings.TrimSpace(program.Title) == "" || !program.EndsAt.After(program.StartsAt) {
+				return fmt.Errorf("manifest program id, title, and time range are required")
+			}
+		}
+	}
+	return nil
 }
 
 const (

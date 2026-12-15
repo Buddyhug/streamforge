@@ -19,8 +19,8 @@ func (p Publisher) Publish(ctx context.Context, manifest Manifest, credential st
 	if err := ValidateEndpoint(p.BaseURL); err != nil {
 		return Acknowledgement{}, err
 	}
-	if manifest.Version == "" || manifest.Revision == "" || manifest.Idempotency == "" {
-		return Acknowledgement{}, fmt.Errorf("manifest version, revision, and idempotency key are required")
+	if err := manifest.Validate(); err != nil {
+		return Acknowledgement{}, err
 	}
 	body, err := json.Marshal(manifest)
 	if err != nil {
