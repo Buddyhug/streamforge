@@ -107,17 +107,21 @@ func (s *Server) Router() http.Handler {
 	})
 
 	r.Route("/api/v1", func(r chi.Router) {
-		// Public endpoints: auth login, OAuth2 callback, and served/proxied logos
+		// Public endpoints: auth login, OAuth2 callback, served/proxied logos, and signed stream preview proxy
 		r.Post("/auth/login", s.handleLogin)
 		r.Get("/cloud/oauth/{provider}/callback", s.handleCloudOAuthCallback)
 		r.Get("/logos/uploads/{filename}", s.handleServeUploadedLogo)
 		r.Get("/logos/proxy", s.handleProxyLogo)
+		r.Get("/stream/proxy", s.handleSignedStreamProxy)
 
 		// Protected Editor REST API
 		r.Group(func(r chi.Router) {
 			r.Use(authMiddleware(s.authSvc))
 
 			r.Get("/auth/me", s.handleMe)
+			r.Post("/auth/change-password", s.handleChangePassword)
+			r.Post("/auth/rotate-xc-password", s.handleRotateXCPassword)
+			r.Get("/dashboard", s.handleDashboard)
 
 			// Logos
 			r.Post("/logos/upload", s.handleUploadLogo)
@@ -167,6 +171,8 @@ func (s *Server) Router() http.Handler {
 			r.Post("/layouts/{id}/auto-sync", s.handleRunLayoutAutoSync)
 			r.Post("/layouts/{id}/epg/auto-map", s.handleAutoMapLayoutEPG)
 			r.Post("/layouts/{id}/aed/run", s.handleRunLayoutAEDs)
+			r.Post("/layouts/{id}/health-check", s.handleLayoutHealthCheck)
+			r.Get("/layouts/{id}/guide", s.handleLayoutGuide)
 
 			r.Get("/layouts/{id}/groups", s.handleListLayoutGroups)
 			r.Post("/layouts/{id}/groups", s.handleCreateLayoutGroup)
@@ -181,6 +187,7 @@ func (s *Server) Router() http.Handler {
 			r.Post("/layouts/{id}/channels/duplicate", s.handleDuplicateLayoutChannels)
 			r.Patch("/layouts/{id}/channels/bulk-edit", s.handleBulkEditLayoutChannels)
 			r.Patch("/layouts/{id}/channels/reorder", s.handleReorderLayoutChannels)
+			r.Get("/layouts/{id}/channels/{channelId}/preview", s.handlePreviewLayoutChannel)
 			r.Patch("/layouts/{id}/channels/{channelId}", s.handleUpdateLayoutChannel)
 			r.Delete("/layouts/{id}/channels/{channelId}", s.handleDeleteLayoutChannel)
 
@@ -248,14 +255,5 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		"token":      token,
 		"expires_at": expiresAt,
 		"user":       user,
-	})
-}
-
-func (s *Server) handleMe(w http.ResponseWriter, r *http.Request) {
-	claims := claimsFromContext(r.Context())
-	writeJSON(w, http.StatusOK, map[string]any{
-		"id":       claims.UserID,
-		"username": claims.Username,
-		"role":     claims.Role,
 	})
 }

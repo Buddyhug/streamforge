@@ -9,16 +9,20 @@ import type {
   AutoSyncStats,
   BulkEditRequest,
   BulkEditResult,
+  ChannelPreviewResponse,
   CloudSyncTarget,
+  DashboardResponse,
   EPGChannel,
   EPGCountry,
   EPGFormatConfig,
   EPGSource,
   EPGSyncStats,
   FormatRule,
+  HealthCheckResult,
   Layout,
   LayoutChannel,
   LayoutGroup,
+  LayoutGuideResponse,
   LoginResponse,
   ManagedUser,
   ProviderCategory,
@@ -87,6 +91,19 @@ export const api = {
       body: JSON.stringify({ username, password }),
     }),
   me: () => request<UserInfo>('/api/v1/auth/me'),
+  changePassword: (currentPassword: string, newPassword: string) =>
+    request<{ status: string; message: string }>('/api/v1/auth/change-password', {
+      method: 'POST',
+      body: JSON.stringify({
+        current_password: currentPassword,
+        new_password: newPassword,
+      }),
+    }),
+  rotateXCPassword: () =>
+    request<{ xc_password: string; message: string }>('/api/v1/auth/rotate-xc-password', {
+      method: 'POST',
+    }),
+  getDashboard: () => request<DashboardResponse>('/api/v1/dashboard'),
 
   // Logos
   uploadLogo: (file: File) => {
@@ -503,4 +520,23 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ updates }),
     }),
+
+  // Live Stream Preview, Health Checker & TV Guide Grid
+  previewChannel: (layoutId: string, channelId: string) =>
+    request<ChannelPreviewResponse>(`/api/v1/layouts/${layoutId}/channels/${channelId}/preview`),
+  runHealthCheck: (
+    layoutId: string,
+    payload: { channel_ids?: string[]; auto_hide_offline?: boolean; limit?: number } = {},
+  ) =>
+    request<HealthCheckResult>(`/api/v1/layouts/${layoutId}/health-check`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  getLayoutGuide: (layoutId: string, opts: { hours?: number; groupId?: string | null } = {}) => {
+    const params = new URLSearchParams();
+    if (opts.hours) params.set('hours', String(opts.hours));
+    if (opts.groupId) params.set('group_id', opts.groupId);
+    const qs = params.toString();
+    return request<LayoutGuideResponse>(`/api/v1/layouts/${layoutId}/guide${qs ? `?${qs}` : ''}`);
+  },
 };

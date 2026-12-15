@@ -437,7 +437,8 @@ func WriteXMLTVProgramme(w io.Writer, p XMLTVProgrammeRow, cfg EPGFormatConfig) 
 	return err
 }
 
-func formatTitle(p XMLTVProgrammeRow, cfg EPGFormatConfig) string {
+// FormatProgrammeLines renders line1 and optional line2 for a programme according to EPGFormatConfig.
+func FormatProgrammeLines(p XMLTVProgrammeRow, cfg EPGFormatConfig) (string, string) {
 	tmpl1 := cfg.TitleTemplate
 	if tmpl1 == "" {
 		tmpl1 = "{{title}}"
@@ -450,11 +451,17 @@ func formatTitle(p XMLTVProgrammeRow, cfg EPGFormatConfig) string {
 		line1 = "[NEW] " + line1
 	}
 
+	line2 := ""
 	if cfg.TwoLineTitle && cfg.SecondLineTemplate != "" {
-		line2 := strings.TrimSpace(renderTemplate(cfg.SecondLineTemplate, p))
-		if line2 != "" {
-			return xmlEscape(line1) + "&#10;" + xmlEscape(line2)
-		}
+		line2 = strings.TrimSpace(renderTemplate(cfg.SecondLineTemplate, p))
+	}
+	return line1, line2
+}
+
+func formatTitle(p XMLTVProgrammeRow, cfg EPGFormatConfig) string {
+	line1, line2 := FormatProgrammeLines(p, cfg)
+	if line2 != "" {
+		return xmlEscape(line1) + "&#10;" + xmlEscape(line2)
 	}
 	return xmlEscape(line1)
 }

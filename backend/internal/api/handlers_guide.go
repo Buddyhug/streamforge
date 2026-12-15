@@ -1,0 +1,312 @@
+package api
+
+import (
+	"encoding/json"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
+	"github.com/streamforge/backend/internal/export"
+)
+
+type guideGroupDTO struct {
+	ID   uuid.UUID `json:"id"`
+	Name string    `json:"name"`
+}
+
+type guideProgrammeDTO struct {
+	ID            int64     `json:"id"`
+	StartTime     time.Time `json:"start_time"`
+	StopTime      time.Time `json:"stop_time"`
+	Title         string    `json:"title"`
+	DisplayTitle  string    `json:"display_title"`
+	SecondLine    string    `json:"second_line,omitempty"`
+	SubTitle      string    `json:"sub_title,omitempty"`
+	Description   string    `json:"description,omitempty"`
+	Category      string    `json:"category,omitempty"`
+	EpisodeNum    string    `json:"episode_num,omitempty"`
+	Rating        string    `json:"rating,omitempty"`
+	IsLive        bool      `json:"is_live"`
+	IsNew         bool      `json:"is_new"`
+	IsAED         bool      `json:"is_aed_generated"`
+}
+
+type guideChannelDTO struct {
+	ID               uuid.UUID           `json:"id"`
+	GroupID          uuid.UUID           `json:"group_id"`
+	GroupName        string              `json:"group_name"`
+	CustomName       string              `json:"custom_name"`
+	ChannelNumber    *int                `json:"channel_number"`
+	LogoURL          string              `json:"logo_url"`
+	EPGChannelID     *uuid.UUID          `json:"epg_channel_id"`
+	EPGXMLTVID       *string             `json:"epg_xmltv_id"`
+	EPGTimeOffsetMin int                 `json:"epg_time_offset_min"`
+	AEDProfileName   *string             `json:"aed_profile_name"`
+	HealthStatus     string              `json:"health_status"`
+	HealthResolution *string             `json:"health_resolution"`
+	Programmes       []guideProgrammeDTO `json:"programmes"`
+}
+
+// handleLayoutGuide returns a TiviMate-style horizontal TV Guide payload for a layout,
+// applying per-channel time-shift offsets and the layout's two-line EPG formatting rules.
+func (s *Server) handleLayoutGuide(w http.ResponseWriter, r *http.Request) {
+	layoutID, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_id", "invalid layout id")
+		return
+	}
+
+	hours := 6
+	if hStr := strings.TrimSpace(r.URL.Query().Get("hours")); hStr != "" {
+		if parsed, parseErr := strconv.Atoi(hStr); parseErr == nil {
+			if parsed < 1 {
+				parsed = 1
+			}
+			if parsed > 48 {
+				parsed = 48
+			}
+			hours = parsed
+		}
+	}
+
+	var groupFilter *uuid.UUID
+	if gStr := strings.TrimSpace(r.URL.Query().Get("group_id")); gStr != "" {
+		gid, parseErr := uuid.Parse(gStr)
+		if parseErr != nil {
+			writeError(w, http.StatusBadRequest, "invalid_group_id", "invalid group_id")
+			return
+		}
+		groupFilter = &gid
+	}
+
+	ctx := r.Context()
+
+	// Load layout formatting config
+	var layoutName string
+	var formatCfgRaw []byte
+	if err := s.pool.QueryRow(ctx, `
+		SELECT name, COALESCE(epg_format_config, '{}'::jsonb)
+		FROM layouts
+		WHERE id = $1
+	`, layoutID).Scan(&layoutName, &formatCfgRaw); err != nil {
+		writeError(w, http.StatusNotFound, "not_found", "layout not found")
+		return
+	}
+	var fmtCfg export.EPGFormatConfig
+	_ = json.Unmarshal(formatCfgRaw, &fmtCfg)
+
+	// Load visible groups
+	gRows, err := s.pool.Query(ctx, `
+		SELECT id, name
+		FROM layout_groups
+		WHERE layout_id = $1 AND is_hidden = FALSE
+		ORDER BY sort_order ASC, created_at ASC
+	`, layoutID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "db_error", "failed to load layout groups")
+		return
+	}
+	defer gRows.Close()
+
+	groups := make([]guideGroupDTO, 0)
+	for gRows.Next() {
+		var g guideGroupDTO
+		if scanErr := gRows.Scan(&g.ID, &g.Name); scanErr != nil {
+			writeError(w, http.StatusInternalServerError, "db_error", "failed to scan layout groups")
+			return
+		}
+		groups = append(groups, g)
+	}
+
+	// Load visible channels (limit to 250 for smooth interactive grid rendering)
+	chRows, err := s.pool.Query(ctx, `
+		SELECT
+			lc.id,
+			lc.layout_group_id,
+			lg.name,
+			lc.custom_name,
+			lc.channel_number,
+			COALESCE(NULLIF(lc.custom_logo_url, ''), pc.tvg_logo, ''),
+			lc.epg_channel_id,
+			ec.xmltv_id,
+			lc.epg_time_offset_min,
+			ap.name,
+			COALESCE(pc.health_status, 'unknown'),
+			pc.health_resolution
+		FROM layout_channels lc
+		JOIN layout_groups lg ON lg.id = lc.layout_group_id
+		JOIN provider_channels pc ON pc.id = lc.provider_channel_id
+		LEFT JOIN epg_channels ec ON ec.id = lc.epg_channel_id
+		LEFT JOIN aed_profiles ap ON ap.id = lc.aed_profile_id
+		WHERE lc.layout_id = $1
+		  AND lc.is_hidden = FALSE
+		  AND lg.is_hidden = FALSE
+		  AND ($2::uuid IS NULL OR lc.layout_group_id = $2)
+		ORDER BY lg.sort_order ASC, lc.sort_order ASC, lc.channel_number ASC NULLS LAST, lc.xc_stream_id ASC
+		LIMIT 250
+	`, layoutID, groupFilter)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "db_error", "failed to load guide channels")
+		return
+	}
+	defer chRows.Close()
+
+	channels := make([]guideChannelDTO, 0)
+	epgIDSet := make(map[uuid.UUID]struct{})
+	minOffset := 0
+	maxOffset := 0
+
+	for chRows.Next() {
+		var ch guideChannelDTO
+		if scanErr := chRows.Scan(
+			&ch.ID,
+			&ch.GroupID,
+			&ch.GroupName,
+			&ch.CustomName,
+			&ch.ChannelNumber,
+			&ch.LogoURL,
+			&ch.EPGChannelID,
+			&ch.EPGXMLTVID,
+			&ch.EPGTimeOffsetMin,
+			&ch.AEDProfileName,
+			&ch.HealthStatus,
+			&ch.HealthResolution,
+		); scanErr != nil {
+			writeError(w, http.StatusInternalServerError, "db_error", "failed to scan guide channels")
+			return
+		}
+		ch.Programmes = make([]guideProgrammeDTO, 0)
+		if ch.EPGChannelID != nil {
+			epgIDSet[*ch.EPGChannelID] = struct{}{}
+		}
+		if ch.EPGTimeOffsetMin < minOffset {
+			minOffset = ch.EPGTimeOffsetMin
+		}
+		if ch.EPGTimeOffsetMin > maxOffset {
+			maxOffset = ch.EPGTimeOffsetMin
+		}
+		channels = append(channels, ch)
+	}
+
+	now := time.Now().UTC()
+	// Align windowStart to the nearest previous 30-minute boundary for clean grid columns
+	windowStart := now.Truncate(30 * time.Minute)
+	windowEnd := windowStart.Add(time.Duration(hours) * time.Hour)
+
+	// Expand DB query window to account for per-channel time-shift offsets
+	queryStart := windowStart.Add(-time.Duration(maxOffset+60) * time.Minute)
+	queryEnd := windowEnd.Add(-time.Duration(minOffset-60) * time.Minute)
+
+	type rawProg struct {
+		ID          int64
+		EPGChanID   uuid.UUID
+		StartTime   time.Time
+		StopTime    time.Time
+		Title       string
+		SubTitle    string
+		Description string
+		Category    string
+		EpisodeNum  string
+		Rating      string
+		IsLive      bool
+		IsNew       bool
+		IsAED       bool
+	}
+
+	progsByEPG := make(map[uuid.UUID][]rawProg)
+	if len(epgIDSet) > 0 {
+		epgIDs := make([]uuid.UUID, 0, len(epgIDSet))
+		for id := range epgIDSet {
+			epgIDs = append(epgIDs, id)
+		}
+
+		pRows, err := s.pool.Query(ctx, `
+			SELECT
+				id, epg_channel_id, start_time, stop_time,
+				title, COALESCE(sub_title, ''), COALESCE(description, ''),
+				COALESCE(category, ''), COALESCE(episode_num, ''), COALESCE(rating, ''),
+				is_live, is_new, is_aed_generated
+			FROM epg_programmes
+			WHERE epg_channel_id = ANY($1)
+			  AND stop_time > $2
+			  AND start_time < $3
+			ORDER BY start_time ASC
+		`, epgIDs, queryStart, queryEnd)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "db_error", "failed to load guide programmes")
+			return
+		}
+		defer pRows.Close()
+
+		for pRows.Next() {
+			var p rawProg
+			if scanErr := pRows.Scan(
+				&p.ID, &p.EPGChanID, &p.StartTime, &p.StopTime,
+				&p.Title, &p.SubTitle, &p.Description,
+				&p.Category, &p.EpisodeNum, &p.Rating,
+				&p.IsLive, &p.IsNew, &p.IsAED,
+			); scanErr != nil {
+				writeError(w, http.StatusInternalServerError, "db_error", "failed to scan guide programmes")
+				return
+			}
+			progsByEPG[p.EPGChanID] = append(progsByEPG[p.EPGChanID], p)
+		}
+	}
+
+	for i := range channels {
+		if channels[i].EPGChannelID == nil {
+			continue
+		}
+		offset := time.Duration(channels[i].EPGTimeOffsetMin) * time.Minute
+		for _, rp := range progsByEPG[*channels[i].EPGChannelID] {
+			st := rp.StartTime.Add(offset)
+			et := rp.StopTime.Add(offset)
+			if !et.After(windowStart) || !st.Before(windowEnd) {
+				continue
+			}
+			line1, line2 := export.FormatProgrammeLines(export.XMLTVProgrammeRow{
+				StartTime:   st,
+				StopTime:    et,
+				Title:       rp.Title,
+				SubTitle:    rp.SubTitle,
+				Description: rp.Description,
+				Category:    rp.Category,
+				EpisodeNum:  rp.EpisodeNum,
+				Rating:      rp.Rating,
+				IsLive:      rp.IsLive,
+				IsNew:       rp.IsNew,
+			}, fmtCfg)
+			channels[i].Programmes = append(channels[i].Programmes, guideProgrammeDTO{
+				ID:           rp.ID,
+				StartTime:    st,
+				StopTime:     et,
+				Title:        rp.Title,
+				DisplayTitle: line1,
+				SecondLine:   line2,
+				SubTitle:     rp.SubTitle,
+				Description:  rp.Description,
+				Category:     rp.Category,
+				EpisodeNum:   rp.EpisodeNum,
+				Rating:       rp.Rating,
+				IsLive:       rp.IsLive,
+				IsNew:        rp.IsNew,
+				IsAED:        rp.IsAED,
+			})
+		}
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"layout_id":         layoutID,
+		"layout_name":       layoutName,
+		"now":               now,
+		"window_start":      windowStart,
+		"window_end":        windowEnd,
+		"hours":             hours,
+		"epg_format_config": fmtCfg,
+		"groups":            groups,
+		"channels":          channels,
+	})
+}

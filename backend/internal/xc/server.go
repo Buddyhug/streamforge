@@ -66,6 +66,21 @@ func (s *Server) Close() {
 	}
 }
 
+// ActiveConnectionsSnapshot returns a safe copy of active proxied XC stream counts per user ID and the total.
+func (s *Server) ActiveConnectionsSnapshot() (map[uuid.UUID]int, int) {
+	s.connMu.Lock()
+	defer s.connMu.Unlock()
+	out := make(map[uuid.UUID]int, len(s.activeConns))
+	total := 0
+	for uid, cnt := range s.activeConns {
+		if cnt > 0 {
+			out[uid] = cnt
+			total += cnt
+		}
+	}
+	return out, total
+}
+
 // Mount attaches all Xtream Codes endpoints to the given chi router.
 func (s *Server) Mount(r chi.Router) {
 	r.Get("/player_api.php", s.handlePlayerAPI)

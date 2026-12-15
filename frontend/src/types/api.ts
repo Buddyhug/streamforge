@@ -3,6 +3,7 @@ export interface UserInfo {
   username: string;
   role: 'admin' | 'user';
   xc_username?: string;
+  xc_password?: string;
 }
 
 export interface LoginResponse {
@@ -145,6 +146,9 @@ export interface LayoutChannel {
   epg_mapping_locked: boolean;
   epg_time_offset_min: number;
   backup_channel_ids: string[];
+  health_status?: 'unknown' | 'online' | 'degraded' | 'offline';
+  health_latency_ms?: number | null;
+  health_resolution?: string | null;
 }
 
 export interface BulkEditRequest {
@@ -377,4 +381,107 @@ export interface AIEnrichResult {
   applied: number;
   suggestions: AIEnrichSuggestion[];
   duration_ms: number;
+}
+
+export interface ChannelPreviewResponse {
+  channel_name: string;
+  stream_url: string;
+  is_hls: boolean;
+}
+
+export interface HealthCheckItem {
+  layout_channel_id: string;
+  provider_channel_id: string;
+  custom_name: string;
+  status: 'online' | 'degraded' | 'offline';
+  http_code: number;
+  latency_ms: number;
+  resolution: string;
+  auto_hidden: boolean;
+}
+
+export interface HealthCheckResult {
+  checked: number;
+  online: number;
+  degraded: number;
+  offline: number;
+  auto_hidden: number;
+  results: HealthCheckItem[];
+}
+
+export interface GuideProgramme {
+  id: number;
+  start_time: string;
+  stop_time: string;
+  title: string;
+  display_title: string;
+  second_line?: string;
+  sub_title?: string;
+  description?: string;
+  category?: string;
+  episode_num?: string;
+  rating?: string;
+  is_live: boolean;
+  is_new: boolean;
+  is_aed_generated: boolean;
+}
+
+export interface GuideChannel {
+  id: string;
+  group_id: string;
+  group_name: string;
+  custom_name: string;
+  channel_number: number | null;
+  logo_url: string;
+  epg_channel_id: string | null;
+  epg_xmltv_id: string | null;
+  epg_time_offset_min: number;
+  aed_profile_name: string | null;
+  health_status: 'unknown' | 'online' | 'degraded' | 'offline';
+  health_resolution: string | null;
+  programmes: GuideProgramme[];
+}
+
+export interface LayoutGuideResponse {
+  layout_id: string;
+  layout_name: string;
+  now: string;
+  window_start: string;
+  window_end: string;
+  hours: number;
+  epg_format_config: EPGFormatConfig;
+  groups: Array<{ id: string; name: string }>;
+  channels: GuideChannel[];
+}
+
+export interface ActiveXCConnection {
+  user_id: string;
+  username: string;
+  xc_username: string;
+  active_connections: number;
+  max_connections: number;
+}
+
+export interface DashboardResponse {
+  server_time: string;
+  metrics: {
+    sources: number;
+    active_channels: number;
+    online_channels: number;
+    degraded_channels: number;
+    offline_channels: number;
+    epg_sources: number;
+    epg_channels: number;
+    upcoming_programmes: number;
+    layouts: number;
+    layout_channels: number;
+    mapped_channels: number;
+    active_users: number;
+    cloud_sync_targets: number;
+    aed_profiles: number;
+    active_xc_connections: number;
+  };
+  active_connections: ActiveXCConnection[];
+  recent_jobs: SyncJob[];
+  ai_settings: AISettings | null;
 }

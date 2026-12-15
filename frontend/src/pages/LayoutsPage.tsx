@@ -17,6 +17,7 @@ import {
 } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
 import {
+  Activity,
   Copy,
   Download,
   Eye,
@@ -27,6 +28,7 @@ import {
   Image as ImageIcon,
   Layers,
   Link2,
+  Play,
   Plus,
   RefreshCw,
   Search,
@@ -46,6 +48,7 @@ import { LayoutSettingsModal } from '../components/epg/LayoutSettingsModal';
 import { GroupAutoSyncModal } from '../components/epg/GroupAutoSyncModal';
 import { ChannelLogoModal } from '../components/epg/ChannelLogoModal';
 import { ChannelBackupModal } from '../components/epg/ChannelBackupModal';
+import { ChannelPlayerModal } from '../components/player/ChannelPlayerModal';
 
 interface SortableGroupItemProps {
   group: LayoutGroup;
@@ -144,6 +147,7 @@ interface SortableChannelRowProps {
   onOpenLogo: () => void;
   onOpenEPG: () => void;
   onOpenBackup: () => void;
+  onPlayPreview: () => void;
   onToggleHide: () => void;
   onDelete: () => void;
 }
@@ -166,6 +170,7 @@ function SortableChannelRow({
   onOpenLogo,
   onOpenEPG,
   onOpenBackup,
+  onPlayPreview,
   onToggleHide,
   onDelete,
 }: SortableChannelRowProps) {
@@ -237,14 +242,37 @@ function SortableChannelRow({
             className="w-full rounded border border-indigo-500 bg-slate-900 px-2 py-1 text-xs text-white"
           />
         ) : (
-          <button
-            type="button"
-            onClick={onStartEdit}
-            className="truncate text-left font-medium text-white hover:text-indigo-300"
-            title="Click to rename"
-          >
-            {channel.custom_name}
-          </button>
+          <div className="flex items-center gap-1.5 min-w-0">
+            <span
+              className={`h-2 w-2 rounded-full shrink-0 ${
+                channel.health_status === 'online'
+                  ? 'bg-emerald-400'
+                  : channel.health_status === 'degraded'
+                    ? 'bg-amber-400'
+                    : channel.health_status === 'offline'
+                      ? 'bg-rose-500'
+                      : 'bg-slate-600'
+              }`}
+              title={
+                channel.health_status && channel.health_status !== 'unknown'
+                  ? `Stream ${channel.health_status}${channel.health_latency_ms ? ` (${channel.health_latency_ms}ms)` : ''}${channel.health_resolution ? ` • ${channel.health_resolution}` : ''}`
+                  : 'Health not checked yet'
+              }
+            />
+            <button
+              type="button"
+              onClick={onStartEdit}
+              className="truncate text-left font-medium text-white hover:text-indigo-300"
+              title="Click to rename"
+            >
+              {channel.custom_name}
+            </button>
+            {channel.health_resolution && (
+              <span className="shrink-0 rounded bg-slate-800 px-1 py-0.2 text-[9px] font-mono text-emerald-300">
+                {channel.health_resolution}
+              </span>
+            )}
+          </div>
         )}
       </div>
 
@@ -296,6 +324,14 @@ function SortableChannelRow({
       </div>
 
       <div className="col-span-2 flex items-center justify-end gap-1">
+        <button
+          type="button"
+          onClick={onPlayPreview}
+          className="p-1 text-indigo-400 hover:text-indigo-200"
+          title="Live preview in built-in HLS player"
+        >
+          <Play className="w-3.5 h-3.5 fill-current" />
+        </button>
         <button
           type="button"
           onClick={onOpenBackup}
@@ -350,6 +386,8 @@ export function LayoutsPage() {
   const [syncModalGroup, setSyncModalGroup] = useState<LayoutGroup | null>(null);
   const [logoModalChannel, setLogoModalChannel] = useState<LayoutChannel | null>(null);
   const [backupModalChannel, setBackupModalChannel] = useState<LayoutChannel | null>(null);
+  const [previewChannel, setPreviewChannel] = useState<LayoutChannel | null>(null);
+  const [autoHideDead, setAutoHideDead] = useState(false);
   const [showDuplicateModal, setShowDuplicateModal] = useState(false);
   const [duplicateTargetGroupId, setDuplicateTargetGroupId] = useState('');
   const [showMergeModal, setShowMergeModal] = useState(false);
@@ -492,6 +530,24 @@ export function LayoutsPage() {
       );
       invalidateLayoutData();
     },
+  });
+
+  const healthCheckMutation = useMutation({
+    mutationFn: () =>
+      api.runHealthCheck(activeLayoutId!, {
+        channel_ids: selectedChannelIds.size > 0 ? Array.from(selectedChannelIds) : undefined,
+        auto_hide_offline: autoHideDead,
+        limit: 60,
+      }),
+    onSuccess: (res) => {
+      setStatusBanner(
+        `Stream Health Check: ${res.online} online, ${res.degraded} degraded, ${res.offline} offline out of ${res.checked} checked${
+          res.auto_hidden > 0 ? ` (${res.auto_hidden} dead channel(s) auto-hidden)` : ''
+        }.`,
+      );
+      invalidateLayoutData();
+    },
+    onError: (err) => setStatusBanner(err instanceof Error ? err.message : 'Health check failed'),
   });
 
   const cloneLayoutMutation = useMutation({
@@ -924,6 +980,31 @@ export function LayoutsPage() {
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
+                <label
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-800 bg-slate-950 px-2.5 py-1.5 text-[11px] text-slate-300 cursor-pointer"
+                  title="Automatically hide offline/dead streams when running a health check"
+                >
+                  <input
+                    type="checkbox"
+                    checked={autoHideDead}
+                    onChange={(e) => setAutoHideDead(e.target.checked)}
+                  />
+                  Auto-hide dead
+                </label>
+
+                <button
+                  type="button"
+                  onClick={() => healthCheckMutation.mutate()}
+                  disabled={channels.length === 0 || healthCheckMutation.isPending}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/40 bg-emerald-600/15 hover:bg-emerald-600/25 disabled:opacity-40 px-3 py-1.5 text-xs font-medium text-emerald-200"
+                  title="Probe channels for live status, latency, and HLS resolution"
+                >
+                  <Activity className={`w-3.5 h-3.5 ${healthCheckMutation.isPending ? 'animate-pulse' : ''}`} />
+                  {healthCheckMutation.isPending
+                    ? 'Checking...'
+                    : `Check Health (${selectedChannelIds.size > 0 ? selectedChannelIds.size : 'Up to 60'})`}
+                </button>
+
                 <button
                   type="button"
                   onClick={() => setShowBulkEdit(true)}
@@ -1055,6 +1136,7 @@ export function LayoutsPage() {
                               setEpgSearchQ(ch.epg_xmltv_id ?? '');
                             }}
                             onOpenBackup={() => setBackupModalChannel(ch)}
+                            onPlayPreview={() => setPreviewChannel(ch)}
                             onToggleHide={() =>
                               updateChannelMutation.mutate({
                                 channelId: ch.id,
@@ -1460,6 +1542,16 @@ export function LayoutsPage() {
             </div>
           </div>
         </div>
+      )}
+
+      {previewChannel && activeLayoutId && (
+        <ChannelPlayerModal
+          layoutId={activeLayoutId}
+          channelId={previewChannel.id}
+          channelName={previewChannel.custom_name}
+          healthResolution={previewChannel.health_resolution}
+          onClose={() => setPreviewChannel(null)}
+        />
       )}
     </div>
   );

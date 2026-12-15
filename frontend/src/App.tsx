@@ -1,22 +1,36 @@
 import { useEffect, useState } from 'react';
-import { Brain, Calendar, Cloud, Layers, LogOut, Radio, Trophy, Tv, Users } from 'lucide-react';
+import {
+  Activity,
+  Brain,
+  Calendar,
+  Cloud,
+  LayoutGrid,
+  Layers,
+  LogOut,
+  Radio,
+  Trophy,
+  Tv,
+  Users,
+} from 'lucide-react';
 import { api, getStoredToken, setStoredToken } from './api/client';
 import type { UserInfo } from './types/api';
 import { LoginPage } from './pages/LoginPage';
+import { DashboardPage } from './pages/DashboardPage';
 import { SourcesPage } from './pages/SourcesPage';
 import { EPGPage } from './pages/EPGPage';
 import { LayoutsPage } from './pages/LayoutsPage';
+import { GuidePage } from './pages/GuidePage';
 import { UsersPage } from './pages/UsersPage';
 import { CloudSyncPage } from './pages/CloudSyncPage';
 import { AEDPage } from './pages/AEDPage';
 import { AIEPGPage } from './pages/AIEPGPage';
 
-type Tab = 'layouts' | 'sources' | 'epg' | 'ai' | 'aed' | 'cloud' | 'users';
+type Tab = 'dashboard' | 'layouts' | 'guide' | 'sources' | 'epg' | 'ai' | 'aed' | 'cloud' | 'users';
 
 export function App() {
   const [user, setUser] = useState<UserInfo | null>(null);
   const [checkingAuth, setCheckingAuth] = useState(true);
-  const [tab, setTab] = useState<Tab>('layouts');
+  const [tab, setTab] = useState<Tab>('dashboard');
 
   useEffect(() => {
     const token = getStoredToken();
@@ -44,7 +58,9 @@ export function App() {
   }
 
   const navItems: Array<{ id: Tab; label: string; icon: typeof Layers; adminOnly?: boolean }> = [
+    { id: 'dashboard', label: 'Live Dashboard', icon: Activity },
     { id: 'layouts', label: 'Layouts & Editor', icon: Layers },
+    { id: 'guide', label: 'TV Guide Preview', icon: LayoutGrid },
     { id: 'sources', label: 'IPTV Sources (M3U / XC)', icon: Radio },
     { id: 'epg', label: 'EPG & Curated Catalog', icon: Calendar },
     { id: 'ai', label: 'AI EPG Studio', icon: Brain },
@@ -110,7 +126,15 @@ export function App() {
 
       {/* Main Content */}
       <main className="flex-1 p-6 overflow-auto">
+        {tab === 'dashboard' && (
+          <DashboardPage
+            user={user}
+            onUserUpdated={setUser}
+            onNavigate={(nextTab) => setTab(nextTab)}
+          />
+        )}
         {tab === 'layouts' && <LayoutsPage />}
+        {tab === 'guide' && <GuidePage />}
         {tab === 'sources' && <SourcesPage />}
         {tab === 'epg' && <EPGPage />}
         {tab === 'ai' && <AIEPGPage />}

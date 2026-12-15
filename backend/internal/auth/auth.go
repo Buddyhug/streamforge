@@ -33,6 +33,7 @@ type UserInfo struct {
 	Username   string    `json:"username"`
 	Role       string    `json:"role"`
 	XCUsername string    `json:"xc_username"`
+	XCPassword string    `json:"xc_password,omitempty"`
 }
 
 // Service handles JWT issuance, verification, password checking, and admin seeding.
@@ -170,4 +171,77 @@ func (s *Service) Authenticate(ctx context.Context, username, password string) (
 		return UserInfo{}, "", time.Time{}, err
 	}
 	return user, token, exp, nil
+}
+
+// GetUserProfile loads the user's current profile including decrypted XC credentials.
+func (s *Service) GetUserProfile(ctx context.Context, userID uuid.UUID) (UserInfo, error) {
+	var user UserInfo
+	var xcPassEnc []byte
+	err := s.pool.QueryRow(ctx, `
+		SELECT id, username, role, xc_username, xc_password_enc
+		FROM users
+		WHERE id = $1
+	`, userID).Scan(&user.ID, &user.Username, &user.Role, &user.XCUsername, &xcPassEnc)
+	if err != nil {
+		return UserInfo{}, err
+	}
+	if len(xcPassEnc) > 0 && s.cipher != nil {
+		if plain, decErr := s.cipher.DecryptString(xcPassEnc); decErr == nil {
+			user.XCPassword = plain
+		}
+	}
+	return user, nil
+}
+
+// ChangePassword verifies currentPassword and replaces the user's bcrypt password hash.
+func (s *Service) ChangePassword(ctx context.Context, userID uuid.UUID, currentPassword, newPassword string) error {
+	if len(newPassword) < 8 {
+		return errors.New("new password must be at least 8 characters")
+	}
+	var currentHash string
+	err := s.pool.QueryRow(ctx, `SELECT password_hash FROM users WHERE id = $1`, userID).Scan(&currentHash)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrInvalidCredentials
+		}
+		return fmt.Errorf("loading user password: %w", err)
+	}
+	if !VerifyPassword(currentHash, currentPassword) {
+		return ErrInvalidCredentials
+	}
+	newHash, err := HashPassword(newPassword)
+	if err != nil {
+		return fmt.Errorf("hashing new password: %w", err)
+	}
+	_, err = s.pool.Exec(ctx, `
+		UPDATE users
+		SET password_hash = $2, updated_at = NOW()
+		WHERE id = $1
+	`, userID, newHash)
+	return err
+}
+
+// RotateXCPassword generates a fresh 24-character hex Xtream Codes password, encrypts it at rest, and returns it.
+func (s *Service) RotateXCPassword(ctx context.Context, userID uuid.UUID) (string, error) {
+	raw := make([]byte, 12)
+	if _, err := rand.Read(raw); err != nil {
+		return "", fmt.Errorf("generating xc password: %w", err)
+	}
+	newPass := hex.EncodeToString(raw)
+	enc, err := s.cipher.EncryptString(newPass)
+	if err != nil {
+		return "", fmt.Errorf("encrypting xc password: %w", err)
+	}
+	tag, err := s.pool.Exec(ctx, `
+		UPDATE users
+		SET xc_password_enc = $2, updated_at = NOW()
+		WHERE id = $1
+	`, userID, enc)
+	if err != nil {
+		return "", err
+	}
+	if tag.RowsAffected() == 0 {
+		return "", pgx.ErrNoRows
+	}
+	return newPass, nil
 }

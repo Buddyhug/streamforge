@@ -89,6 +89,9 @@ type Channel struct {
 	EPGMappingLocked  bool        `json:"epg_mapping_locked"`
 	EPGTimeOffsetMin  int         `json:"epg_time_offset_min"`
 	BackupChannelIDs  []uuid.UUID `json:"backup_channel_ids"`
+	HealthStatus      string      `json:"health_status"`
+	HealthLatencyMs   *int        `json:"health_latency_ms"`
+	HealthResolution  *string     `json:"health_resolution"`
 }
 
 // ChannelUpdate carries mutable fields for updating a layout_channel.
@@ -344,7 +347,8 @@ func (s *Service) ListChannels(ctx context.Context, layoutID uuid.UUID, groupID 
 			lc.custom_logo_url, pc.tvg_logo,
 			lc.epg_channel_id, ec.xmltv_id, ec.display_name,
 			lc.aed_profile_id, ap.name,
-			lc.epg_mapping_locked, lc.epg_time_offset_min, lc.backup_channel_ids
+			lc.epg_mapping_locked, lc.epg_time_offset_min, lc.backup_channel_ids,
+			COALESCE(pc.health_status, 'unknown'), pc.health_latency_ms, pc.health_resolution
 		FROM layout_channels lc
 		JOIN layout_groups lg ON lg.id = lc.layout_group_id
 		JOIN provider_channels pc ON pc.id = lc.provider_channel_id
@@ -374,6 +378,7 @@ func (s *Service) ListChannels(ctx context.Context, layoutID uuid.UUID, groupID 
 			&c.EPGChannelID, &c.EPGXMLTVID, &c.EPGDisplayName,
 			&c.AEDProfileID, &c.AEDProfileName,
 			&c.EPGMappingLocked, &c.EPGTimeOffsetMin, &c.BackupChannelIDs,
+			&c.HealthStatus, &c.HealthLatencyMs, &c.HealthResolution,
 		); err != nil {
 			return nil, err
 		}
