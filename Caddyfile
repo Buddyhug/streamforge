@@ -1,0 +1,25 @@
+{
+	email {$ACME_EMAIL:admin@example.com}
+}
+
+{$DOMAIN:localhost} {
+	encode zstd gzip
+
+	# StreamForge REST API & Self-Hosted Xtream Codes API (unbuffered for live streams)
+	@backend {
+		path /api/* /healthz /player_api.php /panel_api.php /xmltv.php /get.php /live/* /movie/* /series/*
+	}
+	handle @backend {
+		reverse_proxy backend:8080 {
+			flush_interval -1
+			transport http {
+				response_header_timeout 300s
+			}
+		}
+	}
+
+	# React Web UI (Nginx SPA)
+	handle {
+		reverse_proxy frontend:80
+	}
+}

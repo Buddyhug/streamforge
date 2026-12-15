@@ -1,0 +1,40 @@
+# Phased Implementation Plan (Antigravity Execution Checklist)
+
+Execute phases sequentially. Mark items `[x]` only after unit/integration tests and builds pass.
+
+## Phase 1: Core Engine & Basic Editor (MVP)
+- [x] **1.1 Project Scaffolding:** Initialize Go module (`backend/`), React+Vite+TS+Tailwind app (`frontend/`), and verify `docker-compose.yml` brings up PostgreSQL 16 and Redis 7.
+- [x] **1.2 Database & Security:** Apply `docs/DATABASE_SCHEMA.sql` as migration `0001_init.sql`. Implement `internal/crypto` (AES-256-GCM) with unit tests.
+- [x] **1.3 Auth & Admin Bootstrap:** Implement JWT auth (`/api/v1/auth/login`) and automatic initial admin seeding from `.env`.
+- [x] **1.4 Streaming M3U & XC Catalog Ingest:** Implement streaming M3U parser and XC `get_live_categories`/`get_live_streams` fetcher with batch upserts (`pgx.CopyFrom`).
+- [x] **1.5 Streaming XMLTV Ingest:** Implement token-streaming XMLTV parser supporting `.xml`, `.xml.gz`, and `.zip` with batched programme inserts.
+- [x] **1.6 Basic Layout Editor & Trimmed Export:** Implement Layout/Group/Channel CRUD, simple UI to add/rename/hide/reorder channels, and streaming trimmed M3U + `.xml.gz` download endpoints.
+- [x] **Phase 1 Verification:** Ingest a test M3U (10k+ channels) and XMLTV, build a 20-channel layout, export trimmed M3U & `.xml.gz`, and verify only those 20 channels and their programmes exist in the output.
+
+## Phase 2: Advanced Editing, Auto-Sync & EPG Customization
+- [x] **2.1 Virtualized Channel Grid:** Build React virtualized table (`@tanstack/react-virtual` + `dnd-kit`) supporting smooth 50,000-row scrolling, multi-select, inline rename, drag-and-drop reorder, and hide/unhide.
+- [x] **2.2 Bulk Operations & Duplication:** Implement bulk regex find/replace, prefix/suffix strip, case formatting, group merging, channel duplication, and auto-renumbering with dry-run diff preview.
+- [x] **2.3 Auto-Syncing Categories:** Implement category linking, `include_regex`/`exclude_regex`, `layout_exclusions` tombstones, and automatic channel insertion during source syncs.
+- [x] **2.4 EPG Auto-Mapper & Curated Browser:** Implement tiered auto-mapper (exact `tvg-id` → normalized → `pg_trgm` fuzzy) and Curated EPG catalog browser (`CuratedEPGClient`).
+- [x] **2.5 Logo Customization & Two-Line EPG:** Implement custom logo URL/upload + local logo proxy/cache, two-line program title templates, `[LIVE]`/`[NEW]` tags, and per-channel EPG time-shift offsets.
+- [x] **Phase 2 Verification:** Verify auto-sync pulls newly added mock provider channels without resurrecting excluded channels; verify generated XMLTV contains valid two-line `<title>` elements.
+
+## Phase 3: Automation, Cloud Sync & Multi-User Management
+- [x] **3.1 Background Worker & Scheduler:** Integrate `asynq` (or `river`) for scheduled source syncs, EPG syncs, and cloud sync cron jobs with `sync_jobs` audit history.
+- [x] **3.2 Dropbox OAuth2 & Sync:** Implement Dropbox OAuth2 flow, token refresh, file overwrite upload, and persistent shared download link retrieval.
+- [x] **3.3 Google Drive OAuth2 & Sync:** Implement Google Drive OAuth2 flow, token refresh, and file ID overwrite (`PATCH`) to preserve static download URLs.
+- [x] **3.4 Multi-User & Credential Swapping:** Implement Users CRUD, `user_layouts`, and `user_source_credentials` so multiple users share one layout with distinct upstream credentials.
+- [x] **Phase 3 Verification:** Verify User A and User B exported M3U files contain the same curated channel list but different upstream credentials; verify scheduled worker executes and logs job stats.
+
+## Phase 4: Self-Hosted Xtream Codes (XC) API Server
+- [x] **4.1 Core XC Endpoints:** Implement `player_api.php` (auth, `get_live_categories`, `get_live_streams`, `get_short_epg`, `get_simple_data_table`), `get.php`, and `xmltv.php`.
+- [x] **4.2 Stream Routing:** Implement `/live/{u}/{p}/{stream_id}.{ext}` with HTTP `302 Redirect` mode (default) and optional reverse-proxy mode with connection limit enforcement.
+- [x] **4.3 VOD & Series Passthrough:** Implement cached upstream XC proxying for `get_vod_*` and `get_series*` endpoints, respecting per-user `allowed_vod_cats` and `allowed_series_cats`, plus `/movie/...` and `/series/...` routing.
+- [x] **Phase 4 Verification:** Run automated XC schema compliance tests verifying exact JSON types (`num`/`stream_id` as int, `category_id` as string, Base64 EPG fields) and test against an IPTV player (e.g., TiviMate or VLC).
+
+## Phase 5: Advanced EPG Dummies (AEDs) & Polish
+- [x] **5.1 AED Regex Parser & Synthetic Generator:** Implement `internal/aed` regex capture engine, timezone conversion, and gap-filling synthetic `<programme>` generator.
+- [x] **5.2 Sports / League Matcher:** Implement pluggable `SportsDataProvider` (TheSportsDB client + Redis caching) and fuzzy team/event matching.
+- [x] **5.3 AED UI Studio:** Build interactive regex tester and live XMLTV preview modal in React.
+- [x] **5.4 Layout Backup/Restore & Polish:** Add JSON layout export/import, failover backup stream support, and production multi-stage Dockerfiles.
+- [x] **Phase 5 Verification:** End-to-end test: sync a mock PPV channel name → run AED sports matcher → verify enriched `<programme>` appears in both trimmed XMLTV and XC `get_short_epg`.

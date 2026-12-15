@@ -1,0 +1,35 @@
+{
+  "version": "1.0",
+  "updated_at": "2026-12-14T00:00:00Z",
+  "countries": [
+    {
+      "code": "US",
+      "name": "United States",
+      "shard_url": "us.xml.gz",
+      "channels": [
+        {
+          "xmltv_id": "espn.us",
+          "display_name": "ESPN",
+          "icon_url": "https://logos.streamforge.local/espn.png"
+        },
+        {
+          "xmltv_id": "hbo.east.us",
+          "display_name": "HBO East",
+          "icon_url": "https://logos.streamforge.local/hbo.png"
+        }
+      ]
+    },
+    {
+      "code": "UK",
+      "name": "United Kingdom",
+      "shard_url": "uk.xml.gz",
+      "channels": [
+        {
+          "xmltv_id": "skysports.main.uk",
+          "display_name": "Sky Sports Main Event",
+          "icon_url": "https://logos.streamforge.local/skysports.png"
+        }
+      ]
+    }
+  ]
+}

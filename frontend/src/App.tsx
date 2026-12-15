@@ -1,0 +1,120 @@
+import { useEffect, useState } from 'react';
+import { Calendar, Cloud, Layers, LogOut, Radio, Trophy, Tv, Users } from 'lucide-react';
+import { api, getStoredToken, setStoredToken } from './api/client';
+import type { UserInfo } from './types/api';
+import { LoginPage } from './pages/LoginPage';
+import { SourcesPage } from './pages/SourcesPage';
+import { EPGPage } from './pages/EPGPage';
+import { LayoutsPage } from './pages/LayoutsPage';
+import { UsersPage } from './pages/UsersPage';
+import { CloudSyncPage } from './pages/CloudSyncPage';
+import { AEDPage } from './pages/AEDPage';
+
+type Tab = 'layouts' | 'sources' | 'epg' | 'aed' | 'cloud' | 'users';
+
+export function App() {
+  const [user, setUser] = useState<UserInfo | null>(null);
+  const [checkingAuth, setCheckingAuth] = useState(true);
+  const [tab, setTab] = useState<Tab>('layouts');
+
+  useEffect(() => {
+    const token = getStoredToken();
+    if (!token) {
+      setCheckingAuth(false);
+      return;
+    }
+    api
+      .me()
+      .then((u) => setUser(u))
+      .catch(() => setStoredToken(null))
+      .finally(() => setCheckingAuth(false));
+  }, []);
+
+  if (checkingAuth) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-slate-950 text-slate-400 text-sm">
+        Loading StreamForge...
+      </div>
+    );
+  }
+
+  if (!user) {
+    return <LoginPage onSuccess={setUser} />;
+  }
+
+  const navItems: Array<{ id: Tab; label: string; icon: typeof Layers; adminOnly?: boolean }> = [
+    { id: 'layouts', label: 'Layouts & Editor', icon: Layers },
+    { id: 'sources', label: 'IPTV Sources (M3U / XC)', icon: Radio },
+    { id: 'epg', label: 'EPG & Curated Catalog', icon: Calendar },
+    { id: 'aed', label: 'AED Studio (PPV/Sports)', icon: Trophy },
+    { id: 'cloud', label: 'Cloud Sync & Jobs', icon: Cloud },
+    { id: 'users', label: 'Users & XC Server', icon: Users, adminOnly: true },
+  ];
+
+  return (
+    <div className="min-h-screen flex bg-slate-950 text-slate-100">
+      {/* Sidebar */}
+      <aside className="w-64 shrink-0 border-r border-slate-800 bg-slate-900/70 flex flex-col">
+        <div className="p-5 border-b border-slate-800 flex items-center gap-2.5">
+          <div className="h-9 w-9 rounded-lg bg-indigo-600/20 border border-indigo-500/40 flex items-center justify-center text-indigo-400">
+            <Tv className="w-5 h-5" />
+          </div>
+          <div>
+            <div className="font-bold text-white leading-tight">StreamForge</div>
+            <div className="text-[11px] text-slate-400">IPTV &amp; EPG Studio</div>
+          </div>
+        </div>
+
+        <nav className="flex-1 p-3 space-y-1">
+          {navItems
+            .filter((item) => !item.adminOnly || user.role === 'admin')
+            .map((item) => {
+              const Icon = item.icon;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => setTab(item.id)}
+                  className={`w-full flex items-center gap-2.5 rounded-lg px-3 py-2 text-xs font-medium transition ${
+                    tab === item.id
+                      ? 'bg-indigo-600 text-white'
+                      : 'text-slate-300 hover:bg-slate-800'
+                  }`}
+                >
+                  <Icon className="w-4 h-4" />
+                  {item.label}
+                </button>
+              );
+            })}
+        </nav>
+
+        <div className="p-3 border-t border-slate-800 flex items-center justify-between text-xs">
+          <span className="text-slate-400 truncate">
+            {user.username} ({user.role})
+          </span>
+          <button
+            type="button"
+            onClick={() => {
+              setStoredToken(null);
+              setUser(null);
+            }}
+            className="p-1.5 text-slate-400 hover:text-rose-400"
+            title="Sign out"
+          >
+            <LogOut className="w-4 h-4" />
+          </button>
+        </div>
+      </aside>
+
+      {/* Main Content */}
+      <main className="flex-1 p-6 overflow-auto">
+        {tab === 'layouts' && <LayoutsPage />}
+        {tab === 'sources' && <SourcesPage />}
+        {tab === 'epg' && <EPGPage />}
+        {tab === 'aed' && <AEDPage />}
+        {tab === 'cloud' && <CloudSyncPage />}
+        {tab === 'users' && <UsersPage />}
+      </main>
+    </div>
+  );
+}

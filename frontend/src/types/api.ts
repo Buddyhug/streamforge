@@ -1,0 +1,323 @@
+export interface UserInfo {
+  id: string;
+  username: string;
+  role: 'admin' | 'user';
+  xc_username?: string;
+}
+
+export interface LoginResponse {
+  token: string;
+  expires_at: string;
+  user: UserInfo;
+}
+
+export interface Source {
+  id: string;
+  name: string;
+  source_type: 'm3u_url' | 'm3u_file' | 'xc_api';
+  user_agent: string;
+  sync_interval_mins: number;
+  last_synced_at: string | null;
+  last_sync_status: string | null;
+  last_sync_error: string | null;
+  category_count: number;
+  channel_count: number;
+  created_at: string;
+}
+
+export interface ProviderCategory {
+  id: string;
+  external_id: string;
+  name: string;
+  category_type: string;
+  is_active: boolean;
+  channel_count: number;
+}
+
+export interface ProviderChannel {
+  id: string;
+  category_id: string | null;
+  category_name: string;
+  external_id: string;
+  raw_name: string;
+  normalized_name: string;
+  tvg_id: string | null;
+  tvg_logo: string | null;
+  is_active: boolean;
+}
+
+export interface EPGSource {
+  id: string;
+  name: string;
+  epg_type: 'xmltv_url' | 'curated_api';
+  priority: number;
+  is_enabled: boolean;
+  last_synced_at: string | null;
+  last_sync_status: string | null;
+  channel_count: number;
+  programme_count: number;
+  created_at: string;
+}
+
+export interface EPGChannel {
+  id: string;
+  epg_source_id: string;
+  epg_source_name: string;
+  epg_type?: 'xmltv_url' | 'curated_api';
+  xmltv_id: string;
+  display_name: string;
+  country_code: string | null;
+  icon_url: string | null;
+}
+
+export interface EPGCountry {
+  code: string;
+  count: number;
+}
+
+export interface EPGFormatConfig {
+  two_line_title: boolean;
+  title_template: string;
+  second_line_template: string;
+  prepend_live_tag: boolean;
+  prepend_new_tag: boolean;
+}
+
+export interface FormatRule {
+  type: 'replace' | 'regex_replace' | 'strip_prefix' | 'strip_suffix' | 'strip_tags' | 'trim' | 'case';
+  find?: string;
+  replacement?: string;
+  case_mode?: 'title' | 'upper' | 'lower';
+}
+
+export interface Layout {
+  id: string;
+  name: string;
+  description: string | null;
+  epg_days_past: number;
+  epg_days_future: number;
+  epg_format_config: EPGFormatConfig;
+  channel_count: number;
+  group_count: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface LayoutGroup {
+  id: string;
+  layout_id: string;
+  name: string;
+  sort_order: number;
+  is_hidden: boolean;
+  starting_number: number | null;
+  auto_sync_enabled: boolean;
+  linked_category_ids: string[];
+  sync_include_regex: string | null;
+  sync_exclude_regex: string | null;
+  default_format_rules: FormatRule[];
+  channel_count: number;
+  exclusion_count: number;
+  created_at: string;
+}
+
+export interface LayoutChannel {
+  id: string;
+  layout_id: string;
+  layout_group_id: string;
+  group_name: string;
+  provider_channel_id: string;
+  source_id: string;
+  source_name: string;
+  xc_stream_id: number;
+  custom_name: string;
+  provider_raw_name: string;
+  provider_active: boolean;
+  channel_number: number | null;
+  sort_order: number;
+  is_hidden: boolean;
+  custom_logo_url: string | null;
+  provider_logo_url: string | null;
+  epg_channel_id: string | null;
+  epg_xmltv_id: string | null;
+  epg_display_name: string | null;
+  aed_profile_id: string | null;
+  aed_profile_name: string | null;
+  epg_mapping_locked: boolean;
+  epg_time_offset_min: number;
+  backup_channel_ids: string[];
+}
+
+export interface BulkEditRequest {
+  dry_run: boolean;
+  channel_ids?: string[];
+  group_id?: string | null;
+  format_rules?: FormatRule[];
+  set_hidden?: boolean | null;
+  auto_renumber?: boolean;
+  start_number?: number;
+  number_step?: number;
+  set_epg_channel_id?: string | null;
+  set_epg_offset_min?: number | null;
+}
+
+export interface BulkEditDiffItem {
+  channel_id: string;
+  old_name: string;
+  new_name: string;
+  old_number: number | null;
+  new_number: number | null;
+  old_hidden: boolean;
+  new_hidden: boolean;
+  changed: boolean;
+}
+
+export interface BulkEditResult {
+  dry_run: boolean;
+  total_scanned: number;
+  total_changed: number;
+  preview: BulkEditDiffItem[];
+}
+
+export interface AutoSyncStats {
+  groups_processed: number;
+  channels_added: number;
+  channels_skipped: number;
+}
+
+export interface AutoMapStats {
+  matched_exact_id: number;
+  matched_normalized: number;
+  matched_fuzzy: number;
+  skipped_locked: number;
+  unmatched: number;
+}
+
+export interface SourceSyncStats {
+  categories_upserted: number;
+  channels_upserted: number;
+  channels_deactivated: number;
+  duration_ms: number;
+}
+
+export interface EPGSyncStats {
+  countries_synced?: number;
+  channels_upserted: number;
+  programmes_inserted: number;
+  duration_ms: number;
+}
+
+export interface UserLayoutAssignment {
+  id: string;
+  user_id: string;
+  layout_id: string;
+  layout_name: string;
+  is_primary_xc: boolean;
+  vod_source_id: string | null;
+  allowed_vod_cats: string[] | null;
+  allowed_series_cats: string[] | null;
+  proxy_streams: boolean;
+}
+
+export interface UserSourceCredential {
+  id: string;
+  user_id: string;
+  source_id: string;
+  source_name: string;
+  username: string;
+  has_password: boolean;
+}
+
+export interface ManagedUser {
+  id: string;
+  username: string;
+  email: string | null;
+  role: 'admin' | 'user';
+  is_active: boolean;
+  xc_username: string;
+  xc_password: string;
+  max_connections: number;
+  expires_at: string | null;
+  layouts: UserLayoutAssignment[];
+  credentials: UserSourceCredential[];
+  created_at: string;
+}
+
+export interface CloudSyncTarget {
+  id: string;
+  layout_id: string;
+  layout_name: string;
+  user_id: string | null;
+  username: string | null;
+  provider: 'dropbox' | 'google_drive';
+  remote_folder_path: string;
+  m3u_filename: string;
+  epg_filename: string;
+  m3u_public_url: string | null;
+  epg_public_url: string | null;
+  cron_schedule: string;
+  is_enabled: boolean;
+  last_synced_at: string | null;
+  last_sync_status: string | null;
+  last_sync_error: string | null;
+  created_at: string;
+}
+
+export interface SyncJob {
+  id: string;
+  job_type: 'source_sync' | 'epg_sync' | 'aed_run' | 'cloud_push';
+  target_id: string;
+  status: 'queued' | 'running' | 'completed' | 'failed';
+  stats: Record<string, unknown>;
+  error_message: string | null;
+  started_at: string | null;
+  finished_at: string | null;
+  created_at: string;
+}
+
+export interface AEDProfile {
+  id: string;
+  name: string;
+  mode: 'regex_only' | 'sports_matcher' | 'static_block';
+  channel_name_regex: string | null;
+  sports_league_id: string | null;
+  default_duration_m: number;
+  timezone: string;
+  title_template: string;
+  desc_template: string;
+  fallback_title: string;
+  fallback_desc: string;
+  created_at: string;
+}
+
+export interface AEDSyntheticProgramme {
+  start_time: string;
+  stop_time: string;
+  title: string;
+  description: string;
+  category: string;
+  is_live: boolean;
+  is_fallback: boolean;
+}
+
+export interface AEDTestResult {
+  channel_name: string;
+  matched_captures: Record<string, string>;
+  matched_sport?: {
+    league: string;
+    home_team: string;
+    away_team: string;
+    title: string;
+    start_time: string;
+    venue: string;
+    description: string;
+  };
+  match_score?: number;
+  programmes: AEDSyntheticProgramme[];
+  xmltv_preview: string;
+}
+
+export interface AEDSyncStats {
+  channels_processed: number;
+  programmes_created: number;
+  sports_matched: number;
+}

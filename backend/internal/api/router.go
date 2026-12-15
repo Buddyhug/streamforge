@@ -1,0 +1,248 @@
+package api
+
+import (
+	"errors"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/go-chi/chi/v5"
+	"github.com/go-chi/chi/v5/middleware"
+	"github.com/go-chi/cors"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/streamforge/backend/internal/aed"
+	"github.com/streamforge/backend/internal/auth"
+	"github.com/streamforge/backend/internal/cloud"
+	"github.com/streamforge/backend/internal/crypto"
+	"github.com/streamforge/backend/internal/epg"
+	"github.com/streamforge/backend/internal/export"
+	"github.com/streamforge/backend/internal/ingest"
+	"github.com/streamforge/backend/internal/layout"
+	"github.com/streamforge/backend/internal/users"
+	"github.com/streamforge/backend/internal/worker"
+	"github.com/streamforge/backend/internal/xc"
+)
+
+// Server wires all HTTP routes (Editor REST API + Self-Hosted Xtream Codes API) and services.
+type Server struct {
+	pool       *pgxpool.Pool
+	cipher     *crypto.Cipher
+	authSvc    *auth.Service
+	ingestSvc  *ingest.Service
+	epgSvc     *epg.Service
+	aedSvc     *aed.Service
+	layoutSvc  *layout.Service
+	exportSvc  *export.Service
+	usersSvc   *users.Service
+	cloudSvc   *cloud.Service
+	workerEng  *worker.Engine
+	xcSrv      *xc.Server
+	exportsDir string
+	logosDir   string
+}
+
+// NewServer creates a configured HTTP API Server.
+func NewServer(
+	pool *pgxpool.Pool,
+	cipher *crypto.Cipher,
+	authSvc *auth.Service,
+	ingestSvc *ingest.Service,
+	epgSvc *epg.Service,
+	aedSvc *aed.Service,
+	layoutSvc *layout.Service,
+	exportSvc *export.Service,
+	usersSvc *users.Service,
+	cloudSvc *cloud.Service,
+	workerEng *worker.Engine,
+	xcSrv *xc.Server,
+	exportsDir string,
+	logosDir string,
+) *Server {
+	return &Server{
+		pool:       pool,
+		cipher:     cipher,
+		authSvc:    authSvc,
+		ingestSvc:  ingestSvc,
+		epgSvc:     epgSvc,
+		aedSvc:     aedSvc,
+		layoutSvc:  layoutSvc,
+		exportSvc:  exportSvc,
+		usersSvc:   usersSvc,
+		cloudSvc:   cloudSvc,
+		workerEng:  workerEng,
+		xcSrv:      xcSrv,
+		exportsDir: exportsDir,
+		logosDir:   logosDir,
+	}
+}
+
+// Router returns the complete HTTP handler tree.
+func (s *Server) Router() http.Handler {
+	r := chi.NewRouter()
+	r.Use(middleware.RequestID)
+	r.Use(middleware.RealIP)
+	r.Use(middleware.Recoverer)
+	r.Use(cors.Handler(cors.Options{
+		AllowedOrigins:   []string{"*"},
+		AllowedMethods:   []string{"GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"},
+		AllowedHeaders:   []string{"Accept", "Authorization", "Content-Type"},
+		ExposedHeaders:   []string{"Content-Disposition"},
+		AllowCredentials: false,
+		MaxAge:           300,
+	}))
+
+	r.Get("/healthz", func(w http.ResponseWriter, r *http.Request) {
+		if err := s.pool.Ping(r.Context()); err != nil {
+			writeError(w, http.StatusServiceUnavailable, "db_unavailable", "database connection unhealthy")
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"status": "ok",
+			"time":   time.Now().UTC(),
+		})
+	})
+
+	r.Route("/api/v1", func(r chi.Router) {
+		// Public endpoints: auth login, OAuth2 callback, and served/proxied logos
+		r.Post("/auth/login", s.handleLogin)
+		r.Get("/cloud/oauth/{provider}/callback", s.handleCloudOAuthCallback)
+		r.Get("/logos/uploads/{filename}", s.handleServeUploadedLogo)
+		r.Get("/logos/proxy", s.handleProxyLogo)
+
+		// Protected Editor REST API
+		r.Group(func(r chi.Router) {
+			r.Use(authMiddleware(s.authSvc))
+
+			r.Get("/auth/me", s.handleMe)
+
+			// Logos
+			r.Post("/logos/upload", s.handleUploadLogo)
+
+			// IPTV Sources (M3U URL, M3U File, Xtream Codes API)
+			r.Get("/sources", s.handleListSources)
+			r.Post("/sources", s.handleCreateSource)
+			r.Post("/sources/upload", s.handleUploadM3USource)
+			r.Delete("/sources/{id}", s.handleDeleteSource)
+			r.Post("/sources/{id}/sync", s.handleSyncSource)
+			r.Get("/sources/{id}/categories", s.handleListSourceCategories)
+			r.Get("/sources/{id}/xc-vod-categories", s.handleListXCVODSeriesCategories)
+			r.Get("/sources/{id}/channels", s.handleListSourceChannels)
+
+			// EPG Sources (XMLTV URL / File / Curated API)
+			r.Get("/epg/sources", s.handleListEPGSources)
+			r.Post("/epg/sources", s.handleCreateEPGSource)
+			r.Post("/epg/sources/upload", s.handleUploadEPGSource)
+			r.Delete("/epg/sources/{id}", s.handleDeleteEPGSource)
+			r.Post("/epg/sources/{id}/sync", s.handleSyncEPGSource)
+			r.Get("/epg/channels", s.handleSearchEPGChannels)
+			r.Get("/epg/countries", s.handleListEPGCountries)
+
+			// Advanced EPG Dummies (AED)
+			r.Get("/aed/profiles", s.handleListAEDProfiles)
+			r.Post("/aed/profiles", s.handleCreateAEDProfile)
+			r.Delete("/aed/profiles/{id}", s.handleDeleteAEDProfile)
+			r.Post("/aed/test", s.handleTestAED)
+
+			// Custom Layouts, Groups, Channels, Auto-Sync, Bulk Edit, Clone, Backup/Restore & Exports
+			r.Get("/layouts", s.handleListLayouts)
+			r.Post("/layouts", s.handleCreateLayout)
+			r.Post("/layouts/restore", s.handleRestoreLayoutBackup)
+			r.Patch("/layouts/{id}", s.handleUpdateLayout)
+			r.Delete("/layouts/{id}", s.handleDeleteLayout)
+			r.Post("/layouts/{id}/clone", s.handleCloneLayout)
+			r.Get("/layouts/{id}/backup", s.handleExportLayoutBackup)
+			r.Post("/layouts/{id}/auto-sync", s.handleRunLayoutAutoSync)
+			r.Post("/layouts/{id}/epg/auto-map", s.handleAutoMapLayoutEPG)
+			r.Post("/layouts/{id}/aed/run", s.handleRunLayoutAEDs)
+
+			r.Get("/layouts/{id}/groups", s.handleListLayoutGroups)
+			r.Post("/layouts/{id}/groups", s.handleCreateLayoutGroup)
+			r.Patch("/layouts/{id}/groups/reorder", s.handleReorderLayoutGroups)
+			r.Post("/layouts/{id}/groups/merge", s.handleMergeLayoutGroups)
+			r.Patch("/layouts/{id}/groups/{groupId}", s.handleUpdateLayoutGroup)
+			r.Delete("/layouts/{id}/groups/{groupId}", s.handleDeleteLayoutGroup)
+			r.Delete("/layouts/{id}/groups/{groupId}/exclusions", s.handleClearGroupExclusions)
+
+			r.Get("/layouts/{id}/channels", s.handleListLayoutChannels)
+			r.Post("/layouts/{id}/channels/bulk-add", s.handleBulkAddLayoutChannels)
+			r.Post("/layouts/{id}/channels/duplicate", s.handleDuplicateLayoutChannels)
+			r.Patch("/layouts/{id}/channels/bulk-edit", s.handleBulkEditLayoutChannels)
+			r.Patch("/layouts/{id}/channels/reorder", s.handleReorderLayoutChannels)
+			r.Patch("/layouts/{id}/channels/{channelId}", s.handleUpdateLayoutChannel)
+			r.Delete("/layouts/{id}/channels/{channelId}", s.handleDeleteLayoutChannel)
+
+			r.Get("/layouts/{id}/export/m3u", s.handleExportLayoutM3U)
+			r.Get("/layouts/{id}/export/xmltv.gz", s.handleExportLayoutXMLTV(true))
+			r.Get("/layouts/{id}/export/xmltv", s.handleExportLayoutXMLTV(false))
+
+			// Cloud Sync (Dropbox & Google Drive) & Job Audit History
+			r.Get("/cloud/oauth/{provider}/start", s.handleCloudOAuthStart)
+			r.Get("/cloud/targets", s.handleListCloudTargets)
+			r.Post("/cloud/targets", s.handleCreateCloudTarget)
+			r.Delete("/cloud/targets/{id}", s.handleDeleteCloudTarget)
+			r.Post("/cloud/targets/{id}/run", s.handleRunCloudTarget)
+			r.Get("/jobs", s.handleListJobs)
+
+			// Multi-User Management (Admin Only)
+			r.Group(func(r chi.Router) {
+				r.Use(requireAdmin)
+				r.Get("/users", s.handleListUsers)
+				r.Post("/users", s.handleCreateUser)
+				r.Patch("/users/{id}", s.handleUpdateUser)
+				r.Delete("/users/{id}", s.handleDeleteUser)
+				r.Put("/users/{id}/layouts", s.handleAssignUserLayout)
+				r.Delete("/users/{id}/layouts/{layoutId}", s.handleUnassignUserLayout)
+				r.Put("/users/{id}/credentials", s.handleUpsertUserCredential)
+				r.Delete("/users/{id}/credentials/{sourceId}", s.handleDeleteUserCredential)
+			})
+		})
+	})
+
+	// Mount Self-Hosted Xtream Codes (XC) API Server at root (player_api.php, get.php, xmltv.php, /live/..., /movie/..., /series/...)
+	if s.xcSrv != nil {
+		s.xcSrv.Mount(r)
+	}
+
+	return r
+}
+
+func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Username string `json:"username"`
+		Password string `json:"password"`
+	}
+	if err := decodeJSON(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, "bad_request", "invalid JSON payload")
+		return
+	}
+	req.Username = strings.TrimSpace(req.Username)
+	if req.Username == "" || req.Password == "" {
+		writeError(w, http.StatusBadRequest, "validation_error", "username and password are required")
+		return
+	}
+
+	user, token, expiresAt, err := s.authSvc.Authenticate(r.Context(), req.Username, req.Password)
+	if err != nil {
+		if errors.Is(err, auth.ErrInvalidCredentials) {
+			writeError(w, http.StatusUnauthorized, "invalid_credentials", "invalid username or password")
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "auth_error", "authentication failed")
+		return
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"token":      token,
+		"expires_at": expiresAt,
+		"user":       user,
+	})
+}
+
+func (s *Server) handleMe(w http.ResponseWriter, r *http.Request) {
+	claims := claimsFromContext(r.Context())
+	writeJSON(w, http.StatusOK, map[string]any{
+		"id":       claims.UserID,
+		"username": claims.Username,
+		"role":     claims.Role,
+	})
+}

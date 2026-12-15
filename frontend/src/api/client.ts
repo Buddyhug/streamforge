@@ -1,0 +1,441 @@
+import type {
+  AEDProfile,
+  AEDSyncStats,
+  AEDTestResult,
+  AutoMapStats,
+  AutoSyncStats,
+  BulkEditRequest,
+  BulkEditResult,
+  CloudSyncTarget,
+  EPGChannel,
+  EPGCountry,
+  EPGFormatConfig,
+  EPGSource,
+  EPGSyncStats,
+  FormatRule,
+  Layout,
+  LayoutChannel,
+  LayoutGroup,
+  LoginResponse,
+  ManagedUser,
+  ProviderCategory,
+  ProviderChannel,
+  Source,
+  SourceSyncStats,
+  SyncJob,
+  UserInfo,
+} from '../types/api';
+
+const TOKEN_KEY = 'streamforge_jwt';
+
+export function getStoredToken(): string | null {
+  return localStorage.getItem(TOKEN_KEY);
+}
+
+export function setStoredToken(token: string | null): void {
+  if (token) {
+    localStorage.setItem(TOKEN_KEY, token);
+  } else {
+    localStorage.removeItem(TOKEN_KEY);
+  }
+}
+
+interface ApiErrorPayload {
+  error?: {
+    code?: string;
+    message?: string;
+  };
+}
+
+async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const token = getStoredToken();
+  const headers = new Headers(init.headers);
+  if (token) {
+    headers.set('Authorization', `Bearer ${token}`);
+  }
+  if (!(init.body instanceof FormData) && !headers.has('Content-Type')) {
+    headers.set('Content-Type', 'application/json');
+  }
+
+  const res = await fetch(path, { ...init, headers });
+  if (res.status === 401) {
+    setStoredToken(null);
+  }
+  if (!res.ok) {
+    let msg = `Request failed (${res.status})`;
+    try {
+      const payload = (await res.json()) as ApiErrorPayload;
+      if (payload.error?.message) {
+        msg = payload.error.message;
+      }
+    } catch {
+      // ignore non-json error body
+    }
+    throw new Error(msg);
+  }
+  return (await res.json()) as T;
+}
+
+export const api = {
+  // Auth
+  login: (username: string, password: string) =>
+    request<LoginResponse>('/api/v1/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ username, password }),
+    }),
+  me: () => request<UserInfo>('/api/v1/auth/me'),
+
+  // Logos
+  uploadLogo: (file: File) => {
+    const fd = new FormData();
+    fd.append('file', file);
+    return request<{ filename: string; url: string }>('/api/v1/logos/upload', {
+      method: 'POST',
+      body: fd,
+    });
+  },
+  logoProxyUrl: (remoteUrl: string) =>
+    `/api/v1/logos/proxy?url=${encodeURIComponent(remoteUrl)}`,
+
+  // Sources
+  listSources: () => request<{ sources: Source[] }>('/api/v1/sources'),
+  createSource: (payload: {
+    name: string;
+    source_type: 'm3u_url' | 'xc_api';
+    base_url: string;
+    username?: string;
+    password?: string;
+    user_agent?: string;
+  }) =>
+    request<{ id: string; name: string; source_type: string }>('/api/v1/sources', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  uploadM3USource: (name: string, file: File) => {
+    const fd = new FormData();
+    fd.append('name', name);
+    fd.append('file', file);
+    return request<{ id: string; name: string; stats: SourceSyncStats }>('/api/v1/sources/upload', {
+      method: 'POST',
+      body: fd,
+    });
+  },
+  deleteSource: (id: string) =>
+    request<{ deleted: boolean }>(`/api/v1/sources/${id}`, { method: 'DELETE' }),
+  syncSource: (id: string) =>
+    request<{ status: string; stats: SourceSyncStats; auto_sync?: AutoSyncStats }>(
+      `/api/v1/sources/${id}/sync`,
+      { method: 'POST' },
+    ),
+  listSourceCategories: (sourceId: string) =>
+    request<{ categories: ProviderCategory[] }>(`/api/v1/sources/${sourceId}/categories`),
+  listXCVODSeriesCategories: (sourceId: string) =>
+    request<{
+      vod_categories: Array<{ category_id: string; category_name: string }>;
+      series_categories: Array<{ category_id: string; category_name: string }>;
+    }>(`/api/v1/sources/${sourceId}/xc-vod-categories`),
+  listSourceChannels: (
+    sourceId: string,
+    params: { q?: string; category_id?: string; page?: number; limit?: number },
+  ) => {
+    const sp = new URLSearchParams();
+    if (params.q) sp.set('q', params.q);
+    if (params.category_id) sp.set('category_id', params.category_id);
+    if (params.page) sp.set('page', String(params.page));
+    if (params.limit) sp.set('limit', String(params.limit));
+    return request<{ channels: ProviderChannel[]; total: number; page: number; limit: number }>(
+      `/api/v1/sources/${sourceId}/channels?${sp.toString()}`,
+    );
+  },
+
+  // EPG Sources
+  listEPGSources: () => request<{ epg_sources: EPGSource[] }>('/api/v1/epg/sources'),
+  createEPGSource: (payload: {
+    name: string;
+    epg_type: 'xmltv_url' | 'curated_api';
+    url: string;
+    api_key?: string;
+    priority?: number;
+  }) =>
+    request<{ id: string; name: string }>('/api/v1/epg/sources', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  uploadEPGSource: (name: string, file: File) => {
+    const fd = new FormData();
+    fd.append('name', name);
+    fd.append('file', file);
+    return request<{ id: string; name: string; stats: EPGSyncStats }>('/api/v1/epg/sources/upload', {
+      method: 'POST',
+      body: fd,
+    });
+  },
+  deleteEPGSource: (id: string) =>
+    request<{ deleted: boolean }>(`/api/v1/epg/sources/${id}`, { method: 'DELETE' }),
+  syncEPGSource: (id: string) =>
+    request<{ status: string; stats: EPGSyncStats }>(`/api/v1/epg/sources/${id}/sync`, {
+      method: 'POST',
+    }),
+  listEPGCountries: () => request<{ countries: EPGCountry[] }>('/api/v1/epg/countries'),
+  searchEPGChannels: (params: { q?: string; country?: string; sourceId?: string; epgType?: string }) => {
+    const sp = new URLSearchParams();
+    if (params.q) sp.set('q', params.q);
+    if (params.country) sp.set('country', params.country);
+    if (params.sourceId) sp.set('source_id', params.sourceId);
+    if (params.epgType) sp.set('epg_type', params.epgType);
+    sp.set('limit', '150');
+    return request<{ channels: EPGChannel[] }>(`/api/v1/epg/channels?${sp.toString()}`);
+  },
+
+  // Layouts
+  listLayouts: () => request<{ layouts: Layout[] }>('/api/v1/layouts'),
+  createLayout: (payload: {
+    name: string;
+    description?: string;
+    epg_days_past?: number;
+    epg_days_future?: number;
+  }) =>
+    request<Layout>('/api/v1/layouts', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  updateLayout: (
+    layoutId: string,
+    payload: {
+      name?: string;
+      epg_days_past?: number;
+      epg_days_future?: number;
+      epg_format_config?: EPGFormatConfig;
+    },
+  ) =>
+    request<Layout>(`/api/v1/layouts/${layoutId}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+  deleteLayout: (id: string) =>
+    request<{ deleted: boolean }>(`/api/v1/layouts/${id}`, { method: 'DELETE' }),
+  runLayoutAutoSync: (layoutId: string) =>
+    request<AutoSyncStats>(`/api/v1/layouts/${layoutId}/auto-sync`, { method: 'POST' }),
+  autoMapLayoutEPG: (layoutId: string, overwriteUnlocked = false) =>
+    request<AutoMapStats>(`/api/v1/layouts/${layoutId}/epg/auto-map`, {
+      method: 'POST',
+      body: JSON.stringify({ overwrite_unlocked: overwriteUnlocked }),
+    }),
+
+  // Groups
+  listLayoutGroups: (layoutId: string) =>
+    request<{ groups: LayoutGroup[] }>(`/api/v1/layouts/${layoutId}/groups`),
+  createLayoutGroup: (layoutId: string, name: string) =>
+    request<LayoutGroup>(`/api/v1/layouts/${layoutId}/groups`, {
+      method: 'POST',
+      body: JSON.stringify({ name }),
+    }),
+  updateLayoutGroup: (
+    layoutId: string,
+    groupId: string,
+    payload: {
+      name?: string;
+      is_hidden?: boolean;
+      starting_number?: number | null;
+      auto_sync_enabled?: boolean;
+      linked_category_ids?: string[];
+      sync_include_regex?: string;
+      sync_exclude_regex?: string;
+      default_format_rules?: FormatRule[];
+    },
+  ) =>
+    request<LayoutGroup>(`/api/v1/layouts/${layoutId}/groups/${groupId}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+  reorderLayoutGroups: (layoutId: string, groupIds: string[]) =>
+    request<{ reordered: boolean }>(`/api/v1/layouts/${layoutId}/groups/reorder`, {
+      method: 'PATCH',
+      body: JSON.stringify({ group_ids: groupIds }),
+    }),
+  mergeLayoutGroups: (layoutId: string, sourceGroupIds: string[], targetGroupId: string) =>
+    request<{ moved: number }>(`/api/v1/layouts/${layoutId}/groups/merge`, {
+      method: 'POST',
+      body: JSON.stringify({ source_group_ids: sourceGroupIds, target_group_id: targetGroupId }),
+    }),
+  clearGroupExclusions: (layoutId: string, groupId: string) =>
+    request<{ cleared: number }>(`/api/v1/layouts/${layoutId}/groups/${groupId}/exclusions`, {
+      method: 'DELETE',
+    }),
+  deleteLayoutGroup: (layoutId: string, groupId: string) =>
+    request<{ deleted: boolean }>(`/api/v1/layouts/${layoutId}/groups/${groupId}`, {
+      method: 'DELETE',
+    }),
+
+  // Channels
+  listLayoutChannels: (layoutId: string, params?: { group_id?: string; q?: string }) => {
+    const sp = new URLSearchParams();
+    if (params?.group_id) sp.set('group_id', params.group_id);
+    if (params?.q) sp.set('q', params.q);
+    return request<{ channels: LayoutChannel[] }>(
+      `/api/v1/layouts/${layoutId}/channels?${sp.toString()}`,
+    );
+  },
+  bulkAddLayoutChannels: (layoutId: string, groupId: string, providerChannelIds: string[]) =>
+    request<{ added: number }>(`/api/v1/layouts/${layoutId}/channels/bulk-add`, {
+      method: 'POST',
+      body: JSON.stringify({ group_id: groupId, provider_channel_ids: providerChannelIds }),
+    }),
+  duplicateLayoutChannels: (layoutId: string, channelIds: string[], targetGroupId: string) =>
+    request<{ duplicated: number }>(`/api/v1/layouts/${layoutId}/channels/duplicate`, {
+      method: 'POST',
+      body: JSON.stringify({ channel_ids: channelIds, target_group_id: targetGroupId }),
+    }),
+  bulkEditLayoutChannels: (layoutId: string, payload: BulkEditRequest) =>
+    request<BulkEditResult>(`/api/v1/layouts/${layoutId}/channels/bulk-edit`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+  updateLayoutChannel: (
+    layoutId: string,
+    channelId: string,
+    payload: {
+      custom_name?: string;
+      channel_number?: number | null;
+      is_hidden?: boolean;
+      custom_logo_url?: string;
+      epg_channel_id?: string | null;
+      clear_epg?: boolean;
+      aed_profile_id?: string | null;
+      clear_aed?: boolean;
+      epg_time_offset_min?: number;
+      backup_channel_ids?: string[];
+    },
+  ) =>
+    request<{ updated: boolean }>(`/api/v1/layouts/${layoutId}/channels/${channelId}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+  reorderLayoutChannels: (layoutId: string, groupId: string, channelIds: string[]) =>
+    request<{ reordered: boolean }>(`/api/v1/layouts/${layoutId}/channels/reorder`, {
+      method: 'PATCH',
+      body: JSON.stringify({ group_id: groupId, channel_ids: channelIds }),
+    }),
+  deleteLayoutChannel: (layoutId: string, channelId: string) =>
+    request<{ deleted: boolean }>(`/api/v1/layouts/${layoutId}/channels/${channelId}`, {
+      method: 'DELETE',
+    }),
+
+  exportUrl: (layoutId: string, kind: 'm3u' | 'xmltv.gz', userId?: string) => {
+    const token = getStoredToken() ?? '';
+    const sp = new URLSearchParams({ token });
+    if (userId) sp.set('user_id', userId);
+    return `/api/v1/layouts/${layoutId}/export/${kind}?${sp.toString()}`;
+  },
+
+  // Multi-User Management
+  listUsers: () => request<{ users: ManagedUser[] }>('/api/v1/users'),
+  createUser: (payload: {
+    username: string;
+    password: string;
+    role: 'admin' | 'user';
+    xc_username?: string;
+    xc_password?: string;
+    max_connections?: number;
+  }) =>
+    request<ManagedUser>('/api/v1/users', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  deleteUser: (id: string) =>
+    request<{ deleted: boolean }>(`/api/v1/users/${id}`, { method: 'DELETE' }),
+  assignUserLayout: (
+    userId: string,
+    payload: {
+      layout_id: string;
+      is_primary_xc: boolean;
+      vod_source_id?: string | null;
+      allowed_vod_cats?: string[] | null;
+      allowed_series_cats?: string[] | null;
+      proxy_streams?: boolean;
+    },
+  ) =>
+    request<{ assigned: boolean }>(`/api/v1/users/${userId}/layouts`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+  unassignUserLayout: (userId: string, layoutId: string) =>
+    request<{ removed: boolean }>(`/api/v1/users/${userId}/layouts/${layoutId}`, {
+      method: 'DELETE',
+    }),
+  upsertUserCredential: (
+    userId: string,
+    payload: { source_id: string; username: string; password: string },
+  ) =>
+    request<{ saved: boolean }>(`/api/v1/users/${userId}/credentials`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+  deleteUserCredential: (userId: string, sourceId: string) =>
+    request<{ deleted: boolean }>(`/api/v1/users/${userId}/credentials/${sourceId}`, {
+      method: 'DELETE',
+    }),
+
+  // Cloud Sync & Jobs
+  startCloudOAuth: (
+    provider: 'dropbox' | 'google_drive',
+    params: {
+      layout_id: string;
+      user_id?: string;
+      remote_folder_path?: string;
+      m3u_filename?: string;
+      epg_filename?: string;
+      cron_schedule?: string;
+    },
+  ) => {
+    const sp = new URLSearchParams({ layout_id: params.layout_id });
+    if (params.user_id) sp.set('user_id', params.user_id);
+    if (params.remote_folder_path) sp.set('remote_folder_path', params.remote_folder_path);
+    if (params.m3u_filename) sp.set('m3u_filename', params.m3u_filename);
+    if (params.epg_filename) sp.set('epg_filename', params.epg_filename);
+    if (params.cron_schedule) sp.set('cron_schedule', params.cron_schedule);
+    return request<{ auth_url: string }>(`/api/v1/cloud/oauth/${provider}/start?${sp.toString()}`);
+  },
+  listCloudTargets: () => request<{ targets: CloudSyncTarget[] }>('/api/v1/cloud/targets'),
+  deleteCloudTarget: (id: string) =>
+    request<{ deleted: boolean }>(`/api/v1/cloud/targets/${id}`, { method: 'DELETE' }),
+  runCloudTarget: (id: string, asyncMode = true) =>
+    request<{ status: string; job_id?: string }>(
+      `/api/v1/cloud/targets/${id}/run?async=${asyncMode ? 'true' : 'false'}`,
+      { method: 'POST' },
+    ),
+  listJobs: (limit = 50) => request<{ jobs: SyncJob[] }>(`/api/v1/jobs?limit=${limit}`),
+
+  // AED Profiles & Studio
+  listAEDProfiles: () => request<{ profiles: AEDProfile[] }>('/api/v1/aed/profiles'),
+  createAEDProfile: (payload: Omit<AEDProfile, 'id' | 'created_at'>) =>
+    request<AEDProfile>('/api/v1/aed/profiles', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  deleteAEDProfile: (id: string) =>
+    request<{ deleted: boolean }>(`/api/v1/aed/profiles/${id}`, { method: 'DELETE' }),
+  testAED: (profile: Omit<AEDProfile, 'id' | 'created_at'>, channelNames: string[]) =>
+    request<{ results: AEDTestResult[] }>('/api/v1/aed/test', {
+      method: 'POST',
+      body: JSON.stringify({ profile, channel_names: channelNames }),
+    }),
+  runLayoutAEDs: (layoutId: string) =>
+    request<AEDSyncStats>(`/api/v1/layouts/${layoutId}/aed/run`, { method: 'POST' }),
+
+  // Layout Clone & JSON Backup / Restore
+  cloneLayout: (layoutId: string, name?: string) =>
+    request<Layout>(`/api/v1/layouts/${layoutId}/clone`, {
+      method: 'POST',
+      body: JSON.stringify({ name: name ?? '' }),
+    }),
+  backupLayoutUrl: (layoutId: string) => {
+    const token = getStoredToken() ?? '';
+    return `/api/v1/layouts/${layoutId}/backup?token=${encodeURIComponent(token)}`;
+  },
+  restoreLayoutBackup: (bundle: unknown) =>
+    request<{ layout: Layout; channels_restored: number }>('/api/v1/layouts/restore', {
+      method: 'POST',
+      body: JSON.stringify(bundle),
+    }),
+};

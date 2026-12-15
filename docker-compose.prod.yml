@@ -1,0 +1,44 @@
+# Production HTTPS overlay using Caddy automatic TLS.
+# Usage:
+#   1. Set DOMAIN=iptv.yourdomain.com, ACME_EMAIL=you@yourdomain.com, and
+#      PUBLIC_BASE_URL=https://iptv.yourdomain.com in .env
+#   2. Update DROPBOX_REDIRECT_URI / GOOGLE_REDIRECT_URI to https://iptv.yourdomain.com/...
+#   3. Run: docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
+
+services:
+  postgres:
+    ports: !reset []
+
+  redis:
+    ports: !reset []
+
+  backend:
+    environment:
+      APP_ENV: production
+    ports: !reset []
+
+  frontend:
+    ports: !reset []
+
+  caddy:
+    image: caddy:2-alpine
+    container_name: streamforge-caddy
+    restart: unless-stopped
+    depends_on:
+      - backend
+      - frontend
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      DOMAIN: ${DOMAIN:-localhost}
+      ACME_EMAIL: ${ACME_EMAIL:-admin@example.com}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+
+volumes:
+  caddy_data:
+  caddy_config:

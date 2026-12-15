@@ -1,0 +1,80 @@
+package config
+
+import (
+	"encoding/hex"
+	"fmt"
+	"os"
+	"strings"
+)
+
+// Config holds all runtime configuration loaded from environment variables.
+type Config struct {
+	AppEnv              string
+	Port                string
+	PublicBaseURL       string
+	DatabaseURL         string
+	RedisURL            string
+	JWTSecret           []byte
+	MasterEncryptionKey []byte
+	AdminUsername       string
+	AdminPassword       string
+	ExportsDir          string
+	LogosDir            string
+
+	// Optional Cloud Sync OAuth2 credentials & Sports Data API
+	DropboxClientID     string
+	DropboxClientSecret string
+	DropboxRedirectURI  string
+	GoogleClientID      string
+	GoogleClientSecret  string
+	GoogleRedirectURI   string
+	TheSportsDBAPIKey   string
+}
+
+// Load reads and validates configuration from environment variables.
+func Load() (*Config, error) {
+	cfg := &Config{
+		AppEnv:              getEnv("APP_ENV", "development"),
+		Port:                getEnv("API_PORT", "8080"),
+		PublicBaseURL:       strings.TrimRight(getEnv("PUBLIC_BASE_URL", "http://localhost:8080"), "/"),
+		DatabaseURL:         os.Getenv("DATABASE_URL"),
+		RedisURL:            getEnv("REDIS_URL", "redis://redis:6379/0"),
+		AdminUsername:       getEnv("ADMIN_USERNAME", "admin"),
+		AdminPassword:       os.Getenv("ADMIN_PASSWORD"),
+		ExportsDir:          getEnv("EXPORTS_DIR", "/app/data/exports"),
+		LogosDir:            getEnv("LOGOS_DIR", "/app/data/logos"),
+		DropboxClientID:     strings.TrimSpace(os.Getenv("DROPBOX_CLIENT_ID")),
+		DropboxClientSecret: strings.TrimSpace(os.Getenv("DROPBOX_CLIENT_SECRET")),
+		DropboxRedirectURI:  getEnv("DROPBOX_REDIRECT_URI", "http://localhost:8080/api/v1/cloud/oauth/dropbox/callback"),
+		GoogleClientID:      strings.TrimSpace(os.Getenv("GOOGLE_CLIENT_ID")),
+		GoogleClientSecret:  strings.TrimSpace(os.Getenv("GOOGLE_CLIENT_SECRET")),
+		GoogleRedirectURI:   getEnv("GOOGLE_REDIRECT_URI", "http://localhost:8080/api/v1/cloud/oauth/google_drive/callback"),
+		TheSportsDBAPIKey:   getEnv("THESPORTSDB_API_KEY", "3"),
+	}
+
+	if cfg.DatabaseURL == "" {
+		return nil, fmt.Errorf("DATABASE_URL is required")
+	}
+
+	jwtSecret := os.Getenv("JWT_SECRET")
+	if len(jwtSecret) < 32 {
+		return nil, fmt.Errorf("JWT_SECRET must be at least 32 characters")
+	}
+	cfg.JWTSecret = []byte(jwtSecret)
+
+	encKeyHex := strings.TrimSpace(os.Getenv("MASTER_ENCRYPTION_KEY"))
+	encKey, err := hex.DecodeString(encKeyHex)
+	if err != nil || len(encKey) != 32 {
+		return nil, fmt.Errorf("MASTER_ENCRYPTION_KEY must be a 64-character hex string (32 bytes)")
+	}
+	cfg.MasterEncryptionKey = encKey
+
+	return cfg, nil
+}
+
+func getEnv(key, fallback string) string {
+	if v := strings.TrimSpace(os.Getenv(key)); v != "" {
+		return v
+	}
+	return fallback
+}
