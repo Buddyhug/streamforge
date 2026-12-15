@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/streamforge/backend/internal/aed"
+	"github.com/streamforge/backend/internal/ai"
 	"github.com/streamforge/backend/internal/api"
 	"github.com/streamforge/backend/internal/auth"
 	"github.com/streamforge/backend/internal/cloud"
@@ -67,6 +68,8 @@ func main() {
 	sportsProvider := aed.NewTheSportsDBProvider(cfg.TheSportsDBAPIKey, cfg.RedisURL)
 	defer sportsProvider.Close()
 	aedSvc := aed.NewService(pool, cipher, sportsProvider)
+	aiSvc := ai.NewService(pool, cfg.RedisURL, cipher, cfg)
+	defer aiSvc.Close()
 	layoutSvc := layout.NewService(pool)
 	exportSvc := export.NewService(pool, cipher)
 	usersSvc := users.NewService(pool, cipher)
@@ -90,7 +93,7 @@ func main() {
 	defer workerEng.Shutdown()
 
 	apiServer := api.NewServer(
-		pool, cipher, authSvc, ingestSvc, epgSvc, aedSvc, layoutSvc, exportSvc,
+		pool, cipher, authSvc, ingestSvc, epgSvc, aedSvc, aiSvc, layoutSvc, exportSvc,
 		usersSvc, cloudSvc, workerEng, xcSrv, cfg.ExportsDir, cfg.LogosDir,
 	)
 

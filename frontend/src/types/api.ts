@@ -321,3 +321,36 @@ export interface AEDSyncStats {
   programmes_created: number;
   sports_matched: number;
 }
+
+export interface AISettings {
+  provider: 'gemini' | 'openai_compat' | 'ollama';
+  model: string;
+  base_url: string;
+  has_api_key: boolean;
+  enable_search_grounding: boolean;
+  updated_at: string;
+}
+
+export interface AIMatchSuggestion {
+  layout_channel_id: string;
+  channel_name: string;
+  provider_raw_name: string;
+  group_name: string;
+  epg_channel_id: string;
+  epg_xmltv_id: string;
+  epg_display_name: string;
+  epg_country: string | null;
+  confidence: number;
+  reason: string;
+  applied: boolean;
+}
+
+export interface AISmartMapResult {
+  dry_run: boolean;
+  provider: string;
+  scanned: number;
+  matched: number;
+  applied: number;
+  suggestions: AIMatchSuggestion[];
+  duration_ms: number;
+}

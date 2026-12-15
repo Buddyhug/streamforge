@@ -2,6 +2,8 @@ import type {
   AEDProfile,
   AEDSyncStats,
   AEDTestResult,
+  AISettings,
+  AISmartMapResult,
   AutoMapStats,
   AutoSyncStats,
   BulkEditRequest,
@@ -437,5 +439,40 @@ export const api = {
     request<{ layout: Layout; channels_restored: number }>('/api/v1/layouts/restore', {
       method: 'POST',
       body: JSON.stringify(bundle),
+    }),
+
+  // AI EPG
+  getAISettings: () => request<AISettings>('/api/v1/ai/settings'),
+  updateAISettings: (payload: {
+    provider: 'gemini' | 'openai_compat' | 'ollama';
+    model: string;
+    base_url: string;
+    api_key?: string;
+    enable_search_grounding: boolean;
+  }) =>
+    request<AISettings>('/api/v1/ai/settings', {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+  testAIConnection: () =>
+    request<{ ok: boolean; provider: string; reply: string; latency_ms: number }>('/api/v1/ai/test', {
+      method: 'POST',
+    }),
+  aiSmartMapEPG: (
+    layoutId: string,
+    payload: { dry_run: boolean; min_confidence: number; limit: number; lock_mappings?: boolean },
+  ) =>
+    request<AISmartMapResult>(`/api/v1/layouts/${layoutId}/epg/ai-map`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  applyAIMapEPG: (
+    layoutId: string,
+    matches: Array<{ layout_channel_id: string; epg_channel_id: string }>,
+    lockMappings: boolean,
+  ) =>
+    request<{ applied: number }>(`/api/v1/layouts/${layoutId}/epg/ai-map/apply`, {
+      method: 'POST',
+      body: JSON.stringify({ matches, lock_mappings: lockMappings }),
     }),
 };

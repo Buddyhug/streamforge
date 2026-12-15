@@ -11,6 +11,7 @@ import (
 	"github.com/go-chi/cors"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/streamforge/backend/internal/aed"
+	"github.com/streamforge/backend/internal/ai"
 	"github.com/streamforge/backend/internal/auth"
 	"github.com/streamforge/backend/internal/cloud"
 	"github.com/streamforge/backend/internal/crypto"
@@ -31,6 +32,7 @@ type Server struct {
 	ingestSvc  *ingest.Service
 	epgSvc     *epg.Service
 	aedSvc     *aed.Service
+	aiSvc      *ai.Service
 	layoutSvc  *layout.Service
 	exportSvc  *export.Service
 	usersSvc   *users.Service
@@ -49,6 +51,7 @@ func NewServer(
 	ingestSvc *ingest.Service,
 	epgSvc *epg.Service,
 	aedSvc *aed.Service,
+	aiSvc *ai.Service,
 	layoutSvc *layout.Service,
 	exportSvc *export.Service,
 	usersSvc *users.Service,
@@ -65,6 +68,7 @@ func NewServer(
 		ingestSvc:  ingestSvc,
 		epgSvc:     epgSvc,
 		aedSvc:     aedSvc,
+		aiSvc:      aiSvc,
 		layoutSvc:  layoutSvc,
 		exportSvc:  exportSvc,
 		usersSvc:   usersSvc,
@@ -142,6 +146,13 @@ func (s *Server) Router() http.Handler {
 			r.Post("/aed/profiles", s.handleCreateAEDProfile)
 			r.Delete("/aed/profiles/{id}", s.handleDeleteAEDProfile)
 			r.Post("/aed/test", s.handleTestAED)
+
+			// AI EPG Settings & Smart Auto-Mapper
+			r.Get("/ai/settings", s.handleGetAISettings)
+			r.Put("/ai/settings", s.handleUpdateAISettings)
+			r.Post("/ai/test", s.handleTestAIConnection)
+			r.Post("/layouts/{id}/epg/ai-map", s.handleAISmartMapEPG)
+			r.Post("/layouts/{id}/epg/ai-map/apply", s.handleApplyAIMapEPG)
 
 			// Custom Layouts, Groups, Channels, Auto-Sync, Bulk Edit, Clone, Backup/Restore & Exports
 			r.Get("/layouts", s.handleListLayouts)

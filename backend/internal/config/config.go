@@ -32,6 +32,12 @@ type Config struct {
 	TheSportsDBAPIKey   string
 	EPGSyncIntervalMins int
 	AEDSyncIntervalMins int
+
+	// Optional AI EPG defaults (can also be configured live in the Web UI)
+	AIProvider string
+	AIModel    string
+	AIBaseURL  string
+	AIAPIKey   string
 }
 
 // Load reads and validates configuration from environment variables.
@@ -55,6 +61,10 @@ func Load() (*Config, error) {
 		TheSportsDBAPIKey:   getEnv("THESPORTSDB_API_KEY", "3"),
 		EPGSyncIntervalMins: getEnvInt("EPG_SYNC_INTERVAL_MINS", 720),
 		AEDSyncIntervalMins: getEnvInt("AED_SYNC_INTERVAL_MINS", 180),
+		AIProvider:          getEnv("AI_PROVIDER", "gemini"),
+		AIModel:             getEnv("AI_MODEL", "gemini-2.5-flash"),
+		AIBaseURL:           strings.TrimSpace(os.Getenv("AI_BASE_URL")),
+		AIAPIKey:            firstNonEmptyEnv("AI_API_KEY", "GEMINI_API_KEY", "OPENAI_API_KEY"),
 	}
 
 	if cfg.DatabaseURL == "" {
@@ -91,4 +101,13 @@ func getEnvInt(key string, fallback int) int {
 		}
 	}
 	return fallback
+}
+
+func firstNonEmptyEnv(keys ...string) string {
+	for _, k := range keys {
+		if v := strings.TrimSpace(os.Getenv(k)); v != "" {
+			return v
+		}
+	}
+	return ""
 }

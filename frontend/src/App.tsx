@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Calendar, Cloud, Layers, LogOut, Radio, Trophy, Tv, Users } from 'lucide-react';
+import { Brain, Calendar, Cloud, Layers, LogOut, Radio, Trophy, Tv, Users } from 'lucide-react';
 import { api, getStoredToken, setStoredToken } from './api/client';
 import type { UserInfo } from './types/api';
 import { LoginPage } from './pages/LoginPage';
@@ -9,8 +9,9 @@ import { LayoutsPage } from './pages/LayoutsPage';
 import { UsersPage } from './pages/UsersPage';
 import { CloudSyncPage } from './pages/CloudSyncPage';
 import { AEDPage } from './pages/AEDPage';
+import { AIEPGPage } from './pages/AIEPGPage';
 
-type Tab = 'layouts' | 'sources' | 'epg' | 'aed' | 'cloud' | 'users';
+type Tab = 'layouts' | 'sources' | 'epg' | 'ai' | 'aed' | 'cloud' | 'users';
 
 export function App() {
   const [user, setUser] = useState<UserInfo | null>(null);
@@ -46,6 +47,7 @@ export function App() {
     { id: 'layouts', label: 'Layouts & Editor', icon: Layers },
     { id: 'sources', label: 'IPTV Sources (M3U / XC)', icon: Radio },
     { id: 'epg', label: 'EPG & Curated Catalog', icon: Calendar },
+    { id: 'ai', label: 'AI EPG Studio', icon: Brain },
     { id: 'aed', label: 'AED Studio (PPV/Sports)', icon: Trophy },
     { id: 'cloud', label: 'Cloud Sync & Jobs', icon: Cloud },
     { id: 'users', label: 'Users & XC Server', icon: Users, adminOnly: true },
@@ -111,6 +113,7 @@ export function App() {
         {tab === 'layouts' && <LayoutsPage />}
         {tab === 'sources' && <SourcesPage />}
         {tab === 'epg' && <EPGPage />}
+        {tab === 'ai' && <AIEPGPage />}
         {tab === 'aed' && <AEDPage />}
         {tab === 'cloud' && <CloudSyncPage />}
         {tab === 'users' && <UsersPage />}
