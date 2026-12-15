@@ -225,10 +225,35 @@ func (s *Server) handleSyncSource(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	autoSyncStats, _ := s.layoutSvc.RunAutoSyncForSource(r.Context(), id)
+	aedLayoutsRefreshed := 0
+	if s.aedSvc != nil {
+		rows, qErr := s.pool.Query(r.Context(), `
+			SELECT DISTINCT lc.layout_id
+			FROM layout_channels lc
+			JOIN provider_channels pc ON pc.id = lc.provider_channel_id
+			WHERE pc.source_id = $1 AND lc.aed_profile_id IS NOT NULL
+		`, id)
+		if qErr == nil {
+			var layoutIDs []uuid.UUID
+			for rows.Next() {
+				var lid uuid.UUID
+				if rows.Scan(&lid) == nil {
+					layoutIDs = append(layoutIDs, lid)
+				}
+			}
+			rows.Close()
+			for _, lid := range layoutIDs {
+				if _, aErr := s.aedSvc.SyncLayoutAEDs(r.Context(), lid); aErr == nil {
+					aedLayoutsRefreshed++
+				}
+			}
+		}
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"status":    "completed",
-		"stats":     stats,
-		"auto_sync": autoSyncStats,
+		"status":                "completed",
+		"stats":                 stats,
+		"auto_sync":             autoSyncStats,
+		"aed_layouts_refreshed": aedLayoutsRefreshed,
 	})
 }
 

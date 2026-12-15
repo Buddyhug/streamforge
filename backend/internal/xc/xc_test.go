@@ -91,7 +91,8 @@ func TestPhase4XCServerCompliance(t *testing.T) {
 	}
 	defer func() { _, _ = pool.Exec(ctx, `DELETE FROM sources WHERE id = $1`, sourceID) }()
 
-	m3u := fmt.Sprintf("#EXTM3U\n#EXTINF:-1 tvg-id=\"espn.us\" group-title=\"Sports\",ESPN HD\n%s/live/up_user/up_pass/5001.ts\n", mockUpstream.URL)
+	epgTag := "xc.espn." + uuid.New().String()[:6] + ".us"
+	m3u := fmt.Sprintf("#EXTM3U\n#EXTINF:-1 tvg-id=\"%s\" group-title=\"Sports\",ESPN HD\n%s/live/up_user/up_pass/5001.ts\n", epgTag, mockUpstream.URL)
 	if _, err := ingestSvc.SyncM3UReader(ctx, sourceID, strings.NewReader(m3u)); err != nil {
 		t.Fatalf("SyncM3UReader failed: %v", err)
 	}
@@ -103,8 +104,8 @@ func TestPhase4XCServerCompliance(t *testing.T) {
 	defer func() { _, _ = pool.Exec(ctx, `DELETE FROM epg_sources WHERE id = $1`, epgSourceID) }()
 
 	now := time.Now().UTC().Truncate(time.Hour)
-	xmlData := fmt.Sprintf(`<?xml version="1.0"?><tv><channel id="espn.us"><display-name>ESPN</display-name></channel><programme start="%s" stop="%s" channel="espn.us"><title>NFL Live</title><desc>Game analysis</desc></programme></tv>`,
-		now.Format("20060102150405 +0000"), now.Add(2*time.Hour).Format("20060102150405 +0000"))
+	xmlData := fmt.Sprintf(`<?xml version="1.0"?><tv><channel id="%s"><display-name>ESPN</display-name></channel><programme start="%s" stop="%s" channel="%s"><title>NFL Live</title><desc>Game analysis</desc></programme></tv>`,
+		epgTag, now.Format("20060102150405 +0000"), now.Add(2*time.Hour).Format("20060102150405 +0000"), epgTag)
 	if _, err := ingestSvc.SyncXMLTVReader(ctx, epgSourceID, strings.NewReader(xmlData)); err != nil {
 		t.Fatalf("SyncXMLTVReader failed: %v", err)
 	}

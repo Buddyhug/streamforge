@@ -75,7 +75,10 @@ func main() {
 	xcSrv := xc.NewServer(pool, cfg.RedisURL, cipher, exportSvc, cfg.PublicBaseURL)
 	defer xcSrv.Close()
 
-	workerEng, err := worker.NewEngine(cfg.RedisURL, pool, cipher, ingestSvc, epgSvc, layoutSvc, cloudSvc)
+	workerEng, err := worker.NewEngine(
+		cfg.RedisURL, pool, cipher, ingestSvc, epgSvc, aedSvc, layoutSvc, cloudSvc,
+		cfg.EPGSyncIntervalMins, cfg.AEDSyncIntervalMins,
+	)
 	if err != nil {
 		slog.Error("failed to initialize background worker", "error", err)
 		os.Exit(1)

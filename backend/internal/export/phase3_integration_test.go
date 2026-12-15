@@ -195,7 +195,7 @@ http://shared-provider.local:8080/live/master_u/master_p/1002.ts
 	}
 	defer func() { _ = cloudSvc.DeleteTarget(ctx, targetID) }()
 
-	eng, err := worker.NewEngine(redisURL, pool, cipher, ingestSvc, epgSvc, layoutSvc, cloudSvc)
+	eng, err := worker.NewEngine(redisURL, pool, cipher, ingestSvc, epgSvc, nil, layoutSvc, cloudSvc, 720, 180)
 	if err != nil {
 		t.Fatalf("worker.NewEngine failed: %v", err)
 	}

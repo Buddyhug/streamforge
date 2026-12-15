@@ -4,6 +4,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"os"
+	"strconv"
 	"strings"
 )
 
@@ -29,6 +30,8 @@ type Config struct {
 	GoogleClientSecret  string
 	GoogleRedirectURI   string
 	TheSportsDBAPIKey   string
+	EPGSyncIntervalMins int
+	AEDSyncIntervalMins int
 }
 
 // Load reads and validates configuration from environment variables.
@@ -50,6 +53,8 @@ func Load() (*Config, error) {
 		GoogleClientSecret:  strings.TrimSpace(os.Getenv("GOOGLE_CLIENT_SECRET")),
 		GoogleRedirectURI:   getEnv("GOOGLE_REDIRECT_URI", "http://localhost:8080/api/v1/cloud/oauth/google_drive/callback"),
 		TheSportsDBAPIKey:   getEnv("THESPORTSDB_API_KEY", "3"),
+		EPGSyncIntervalMins: getEnvInt("EPG_SYNC_INTERVAL_MINS", 720),
+		AEDSyncIntervalMins: getEnvInt("AED_SYNC_INTERVAL_MINS", 180),
 	}
 
 	if cfg.DatabaseURL == "" {
@@ -75,6 +80,15 @@ func Load() (*Config, error) {
 func getEnv(key, fallback string) string {
 	if v := strings.TrimSpace(os.Getenv(key)); v != "" {
 		return v
+	}
+	return fallback
+}
+
+func getEnvInt(key string, fallback int) int {
+	if v := strings.TrimSpace(os.Getenv(key)); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n >= 0 {
+			return n
+		}
 	}
 	return fallback
 }

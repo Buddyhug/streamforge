@@ -5,12 +5,14 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/hibiken/asynq"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/robfig/cron/v3"
+	"github.com/streamforge/backend/internal/aed"
 	"github.com/streamforge/backend/internal/cloud"
 	"github.com/streamforge/backend/internal/crypto"
 	"github.com/streamforge/backend/internal/epg"
@@ -21,6 +23,7 @@ import (
 const (
 	TaskSourceSync = "streamforge:source_sync"
 	TaskEPGSync    = "streamforge:epg_sync"
+	TaskAEDRun     = "streamforge:aed_run"
 	TaskCloudPush  = "streamforge:cloud_push"
 )
 
@@ -44,15 +47,18 @@ type SyncJobDTO struct {
 
 // Engine manages the Asynq Redis job queue, worker server, cron scheduler, and sync_jobs audit log.
 type Engine struct {
-	pool      *pgxpool.Pool
-	cipher    *crypto.Cipher
-	ingestSvc *ingest.Service
-	epgSvc    *epg.Service
-	layoutSvc *layout.Service
-	cloudSvc  *cloud.Service
-	client    *asynq.Client
-	server    *asynq.Server
-	mux       *asynq.ServeMux
+	pool                *pgxpool.Pool
+	cipher              *crypto.Cipher
+	ingestSvc           *ingest.Service
+	epgSvc              *epg.Service
+	aedSvc              *aed.Service
+	layoutSvc           *layout.Service
+	cloudSvc            *cloud.Service
+	epgSyncIntervalMins int
+	aedSyncIntervalMins int
+	client              *asynq.Client
+	server              *asynq.Server
+	mux                 *asynq.ServeMux
 }
 
 // NewEngine initializes the Asynq Redis client and worker server.
@@ -62,8 +68,11 @@ func NewEngine(
 	cipher *crypto.Cipher,
 	ingestSvc *ingest.Service,
 	epgSvc *epg.Service,
+	aedSvc *aed.Service,
 	layoutSvc *layout.Service,
 	cloudSvc *cloud.Service,
+	epgSyncIntervalMins int,
+	aedSyncIntervalMins int,
 ) (*Engine, error) {
 	opt, err := asynq.ParseRedisURI(redisURL)
 	if err != nil {
@@ -71,13 +80,16 @@ func NewEngine(
 	}
 
 	e := &Engine{
-		pool:      pool,
-		cipher:    cipher,
-		ingestSvc: ingestSvc,
-		epgSvc:    epgSvc,
-		layoutSvc: layoutSvc,
-		cloudSvc:  cloudSvc,
-		client:    asynq.NewClient(opt),
+		pool:                pool,
+		cipher:              cipher,
+		ingestSvc:           ingestSvc,
+		epgSvc:              epgSvc,
+		aedSvc:              aedSvc,
+		layoutSvc:           layoutSvc,
+		cloudSvc:            cloudSvc,
+		epgSyncIntervalMins: epgSyncIntervalMins,
+		aedSyncIntervalMins: aedSyncIntervalMins,
+		client:              asynq.NewClient(opt),
 		server: asynq.NewServer(opt, asynq.Config{
 			Concurrency: 4,
 			Queues: map[string]int{
@@ -89,6 +101,7 @@ func NewEngine(
 
 	e.mux.HandleFunc(TaskSourceSync, e.handleSourceSyncTask)
 	e.mux.HandleFunc(TaskEPGSync, e.handleEPGSyncTask)
+	e.mux.HandleFunc(TaskAEDRun, e.handleAEDRunTask)
 	e.mux.HandleFunc(TaskCloudPush, e.handleCloudPushTask)
 	return e, nil
 }
@@ -99,7 +112,10 @@ func (e *Engine) Start(ctx context.Context) error {
 		return fmt.Errorf("starting asynq worker: %w", err)
 	}
 	go e.runSchedulerLoop(ctx)
-	slog.Info("background worker & cron scheduler started")
+	slog.Info("background worker & auto-update scheduler started",
+		"epg_interval_mins", e.epgSyncIntervalMins,
+		"aed_interval_mins", e.aedSyncIntervalMins,
+	)
 	return nil
 }
 
@@ -174,6 +190,20 @@ func (e *Engine) EnqueueEPGSync(ctx context.Context, epgSourceID uuid.UUID) (uui
 	return jobID, nil
 }
 
+// EnqueueAEDRun records a sync_jobs entry and enqueues synthetic AED EPG regeneration for a layout.
+func (e *Engine) EnqueueAEDRun(ctx context.Context, layoutID uuid.UUID) (uuid.UUID, error) {
+	jobID, err := e.recordQueuedJob(ctx, "aed_run", layoutID)
+	if err != nil {
+		return uuid.Nil, err
+	}
+	raw, _ := json.Marshal(jobPayload{JobID: jobID, TargetID: layoutID})
+	if _, err := e.client.EnqueueContext(ctx, asynq.NewTask(TaskAEDRun, raw), asynq.MaxRetry(2)); err != nil {
+		e.markJobFailed(ctx, jobID, err)
+		return jobID, err
+	}
+	return jobID, nil
+}
+
 // EnqueueCloudPush records a sync_jobs entry and enqueues a background cloud sync upload task.
 func (e *Engine) EnqueueCloudPush(ctx context.Context, targetID uuid.UUID) (uuid.UUID, error) {
 	jobID, err := e.recordQueuedJob(ctx, "cloud_push", targetID)
@@ -201,9 +231,38 @@ func (e *Engine) handleSourceSyncTask(ctx context.Context, t *asynq.Task) error 
 		return err
 	}
 	autoStats, _ := e.layoutSvc.RunAutoSyncForSource(ctx, p.TargetID)
+
+	// Automatically regenerate AED EPGs for any layout using channels from this refreshed source
+	// (so updated live PPV/sports channel names immediately refresh their guide data).
+	aedLayoutsRefreshed := 0
+	if e.aedSvc != nil {
+		rows, err := e.pool.Query(ctx, `
+			SELECT DISTINCT lc.layout_id
+			FROM layout_channels lc
+			JOIN provider_channels pc ON pc.id = lc.provider_channel_id
+			WHERE pc.source_id = $1 AND lc.aed_profile_id IS NOT NULL
+		`, p.TargetID)
+		if err == nil {
+			var layoutIDs []uuid.UUID
+			for rows.Next() {
+				var lid uuid.UUID
+				if rows.Scan(&lid) == nil {
+					layoutIDs = append(layoutIDs, lid)
+				}
+			}
+			rows.Close()
+			for _, lid := range layoutIDs {
+				if _, err := e.aedSvc.SyncLayoutAEDs(ctx, lid); err == nil {
+					aedLayoutsRefreshed++
+				}
+			}
+		}
+	}
+
 	e.markJobCompleted(ctx, p.JobID, map[string]any{
-		"ingest":    stats,
-		"auto_sync": autoStats,
+		"ingest":                stats,
+		"auto_sync":             autoStats,
+		"aed_layouts_refreshed": aedLayoutsRefreshed,
 	})
 	return nil
 }
@@ -246,12 +305,37 @@ func (e *Engine) handleEPGSyncTask(ctx context.Context, t *asynq.Task) error {
 	return nil
 }
 
+func (e *Engine) handleAEDRunTask(ctx context.Context, t *asynq.Task) error {
+	var p jobPayload
+	if err := json.Unmarshal(t.Payload(), &p); err != nil {
+		return err
+	}
+	e.markJobRunning(ctx, p.JobID)
+	if e.aedSvc == nil {
+		err := fmt.Errorf("aed service not configured")
+		e.markJobFailed(ctx, p.JobID, err)
+		return err
+	}
+	stats, err := e.aedSvc.SyncLayoutAEDs(ctx, p.TargetID)
+	if err != nil {
+		e.markJobFailed(ctx, p.JobID, err)
+		return err
+	}
+	e.markJobCompleted(ctx, p.JobID, stats)
+	return nil
+}
+
 func (e *Engine) handleCloudPushTask(ctx context.Context, t *asynq.Task) error {
 	var p jobPayload
 	if err := json.Unmarshal(t.Payload(), &p); err != nil {
 		return err
 	}
 	e.markJobRunning(ctx, p.JobID)
+	if e.cloudSvc == nil {
+		err := fmt.Errorf("cloud service not configured")
+		e.markJobFailed(ctx, p.JobID, err)
+		return err
+	}
 
 	stats, err := e.cloudSvc.ExecuteTarget(ctx, p.TargetID)
 	if err != nil {
@@ -292,7 +376,16 @@ func (e *Engine) ListJobs(ctx context.Context, limit int) ([]SyncJobDTO, error) 
 	return out, rows.Err()
 }
 
-// runSchedulerLoop wakes once per minute to enqueue due source syncs and cron cloud sync targets.
+// RunScheduledTick evaluates all due sources, EPG sources, AED layouts, and cron cloud targets.
+func (e *Engine) RunScheduledTick(ctx context.Context, now time.Time) {
+	now = now.UTC()
+	e.scheduleDueSources(ctx, now)
+	e.scheduleDueEPGSources(ctx, now)
+	e.scheduleDueAEDLayouts(ctx, now)
+	e.scheduleDueCloudTargets(ctx, now)
+}
+
+// runSchedulerLoop wakes once per minute to enqueue due source, EPG, AED, and cloud sync jobs.
 func (e *Engine) runSchedulerLoop(ctx context.Context) {
 	ticker := time.NewTicker(1 * time.Minute)
 	defer ticker.Stop()
@@ -302,10 +395,23 @@ func (e *Engine) runSchedulerLoop(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case now := <-ticker.C:
-			e.scheduleDueSources(ctx, now.UTC())
-			e.scheduleDueCloudTargets(ctx, now.UTC())
+			e.RunScheduledTick(ctx, now.UTC())
 		}
 	}
+}
+
+func (e *Engine) hasRecentActiveJob(ctx context.Context, jobType string, targetID uuid.UUID) bool {
+	var exists bool
+	_ = e.pool.QueryRow(ctx, `
+		SELECT EXISTS(
+			SELECT 1 FROM sync_jobs
+			WHERE job_type = $1
+			  AND target_id = $2
+			  AND status IN ('queued', 'running')
+			  AND created_at > NOW() - INTERVAL '30 minutes'
+		)
+	`, jobType, targetID).Scan(&exists)
+	return exists
 }
 
 func (e *Engine) scheduleDueSources(ctx context.Context, now time.Time) {
@@ -314,9 +420,10 @@ func (e *Engine) scheduleDueSources(ctx context.Context, now time.Time) {
 		FROM sources
 		WHERE sync_interval_mins > 0
 		  AND source_type IN ('m3u_url', 'xc_api')
-		  AND (last_synced_at IS NULL OR last_synced_at <= $1 - (sync_interval_mins || ' minutes')::interval)
+		  AND (last_synced_at IS NULL OR last_synced_at <= $1::timestamptz - (sync_interval_mins * INTERVAL '1 minute'))
 	`, now)
 	if err != nil {
+		slog.Warn("scheduleDueSources query failed", "error", err)
 		return
 	}
 	defer rows.Close()
@@ -324,7 +431,76 @@ func (e *Engine) scheduleDueSources(ctx context.Context, now time.Time) {
 	for rows.Next() {
 		var sid uuid.UUID
 		if err := rows.Scan(&sid); err == nil {
-			_, _ = e.EnqueueSourceSync(ctx, sid)
+			if !e.hasRecentActiveJob(ctx, "source_sync", sid) {
+				_, _ = e.EnqueueSourceSync(ctx, sid)
+			}
+		}
+	}
+}
+
+func (e *Engine) scheduleDueEPGSources(ctx context.Context, now time.Time) {
+	if e.epgSyncIntervalMins <= 0 {
+		return
+	}
+	cutoff := now.Add(-time.Duration(e.epgSyncIntervalMins) * time.Minute)
+	rows, err := e.pool.Query(ctx, `
+		SELECT id, url_enc
+		FROM epg_sources
+		WHERE is_enabled = TRUE
+		  AND (last_synced_at IS NULL OR last_synced_at <= $1)
+	`, cutoff)
+	if err != nil {
+		slog.Warn("scheduleDueEPGSources query failed", "error", err)
+		return
+	}
+	defer rows.Close()
+
+	for rows.Next() {
+		var eid uuid.UUID
+		var urlEnc []byte
+		if err := rows.Scan(&eid, &urlEnc); err != nil {
+			continue
+		}
+		// Only auto-refresh remote HTTP(S) EPG URLs (skip static one-off uploaded local files).
+		if rawURL, err := e.cipher.DecryptString(urlEnc); err == nil {
+			if !strings.HasPrefix(rawURL, "http://") && !strings.HasPrefix(rawURL, "https://") {
+				continue
+			}
+		}
+		if !e.hasRecentActiveJob(ctx, "epg_sync", eid) {
+			_, _ = e.EnqueueEPGSync(ctx, eid)
+		}
+	}
+}
+
+func (e *Engine) scheduleDueAEDLayouts(ctx context.Context, now time.Time) {
+	if e.aedSyncIntervalMins <= 0 || e.aedSvc == nil {
+		return
+	}
+	cutoff := now.Add(-time.Duration(e.aedSyncIntervalMins) * time.Minute)
+	rows, err := e.pool.Query(ctx, `
+		SELECT DISTINCT lc.layout_id
+		FROM layout_channels lc
+		WHERE lc.aed_profile_id IS NOT NULL
+		  AND NOT EXISTS (
+			  SELECT 1 FROM sync_jobs sj
+			  WHERE sj.job_type = 'aed_run'
+			    AND sj.target_id = lc.layout_id
+			    AND sj.created_at > $1
+		  )
+	`, cutoff)
+	if err != nil {
+		slog.Warn("scheduleDueAEDLayouts query failed", "error", err)
+		return
+	}
+	defer rows.Close()
+
+	for rows.Next() {
+		var lid uuid.UUID
+		if err := rows.Scan(&lid); err == nil {
+			if !e.hasRecentActiveJob(ctx, "aed_run", lid) {
+				_, _ = e.EnqueueAEDRun(ctx, lid)
+			}
 		}
 	}
 }
@@ -359,7 +535,9 @@ func (e *Engine) scheduleDueCloudTargets(ctx context.Context, now time.Time) {
 			if lastSynced != nil && now.Sub(*lastSynced) < 50*time.Second {
 				continue
 			}
-			_, _ = e.EnqueueCloudPush(ctx, tid)
+			if !e.hasRecentActiveJob(ctx, "cloud_push", tid) {
+				_, _ = e.EnqueueCloudPush(ctx, tid)
+			}
 		}
 	}
 }
