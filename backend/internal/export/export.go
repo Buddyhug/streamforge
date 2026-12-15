@@ -455,9 +455,21 @@ func WriteXMLTVProgramme(w io.Writer, p XMLTVProgrammeRow, cfg EPGFormatConfig) 
 		b.WriteString("\" />\n")
 	}
 	if p.Rating != "" {
-		b.WriteString("    <rating><value>")
-		b.WriteString(xmlEscape(p.Rating))
-		b.WriteString("</value></rating>\n")
+		rTrim := strings.TrimSpace(p.Rating)
+		if strings.HasPrefix(strings.ToUpper(rTrim), "IMDB ") {
+			val := strings.TrimSpace(rTrim[5:])
+			b.WriteString(`    <star-rating system="IMDb"><value>`)
+			b.WriteString(xmlEscape(val))
+			b.WriteString("</value></star-rating>\n")
+		} else if strings.Contains(rTrim, "/10") {
+			b.WriteString("    <star-rating><value>")
+			b.WriteString(xmlEscape(rTrim))
+			b.WriteString("</value></star-rating>\n")
+		} else {
+			b.WriteString("    <rating><value>")
+			b.WriteString(xmlEscape(rTrim))
+			b.WriteString("</value></rating>\n")
+		}
 	}
 	if p.IsLive {
 		b.WriteString("    <live />\n")

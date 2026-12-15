@@ -730,3 +730,53 @@ export interface QualityDeduplicateResult {
   offline_singles_hidden: number;
   clusters: QualityCluster[];
 }
+
+export interface MetadataSettings {
+  has_tmdb_key: boolean;
+  has_omdb_key: boolean;
+  enable_imdb_dataset: boolean;
+  enable_xc_enrichment: boolean;
+  enable_epg_enrichment: boolean;
+  enable_subtitle_id_match: boolean;
+  enable_smart_collections: boolean;
+  min_imdb_rating: number;
+  imdb_dataset_synced_at?: string;
+  imdb_dataset_rows: number;
+  cached_metadata_count: number;
+  updated_at: string;
+}
+
+export interface MediaMetadataItem {
+  id: string;
+  media_type: 'movie' | 'series';
+  normalized_title: string;
+  release_year: number;
+  imdb_id?: string;
+  tmdb_id?: number;
+  title: string;
+  overview?: string;
+  poster_url?: string;
+  backdrop_url?: string;
+  trailer_url?: string;
+  genres: string[];
+  cast_names: string[];
+  director?: string;
+  runtime_mins?: number;
+  content_rating?: string;
+  imdb_rating?: number;
+  imdb_votes?: number;
+  tmdb_rating?: number;
+  rotten_tomatoes?: string;
+  metacritic?: string;
+  source_provider: string;
+  fetched_at: string;
+  from_cache?: boolean;
+}
+
+export interface IMDbSyncStats {
+  rows_scanned: number;
+  rows_imported: number;
+  metadata_backfilled: number;
+  min_votes_filter: number;
+  duration_ms: number;
+}

@@ -19,6 +19,7 @@ import (
 	"github.com/streamforge/backend/internal/export"
 	"github.com/streamforge/backend/internal/ingest"
 	"github.com/streamforge/backend/internal/layout"
+	"github.com/streamforge/backend/internal/metadata"
 	"github.com/streamforge/backend/internal/notify"
 	"github.com/streamforge/backend/internal/subtitles"
 	"github.com/streamforge/backend/internal/users"
@@ -41,6 +42,7 @@ type Server struct {
 	cloudSvc      *cloud.Service
 	notifySvc     *notify.Service
 	subtitlesSvc  *subtitles.Service
+	metadataSvc   *metadata.Service
 	workerEng     *worker.Engine
 	xcSrv         *xc.Server
 	exportsDir    string
@@ -56,6 +58,11 @@ func (s *Server) SetNotifier(n *notify.Service) {
 // SetSubtitlesService attaches the Subtitle Finder, HLS injector & AI translator service.
 func (s *Server) SetSubtitlesService(sub *subtitles.Service) {
 	s.subtitlesSvc = sub
+}
+
+// SetMetadataService attaches the Content Metadata Hub (TMDB, IMDb Dataset, OMDb, TVMaze, iTunes).
+func (s *Server) SetMetadataService(m *metadata.Service) {
+	s.metadataSvc = m
 }
 
 // SetTVMazeBaseURL overrides the TVMaze metadata API host (used in automated tests).
@@ -266,6 +273,15 @@ func (s *Server) Router() http.Handler {
 			r.Post("/subtitles/upload", s.handleUploadSubtitle)
 			r.Post("/subtitles/{id}/translate", s.handleTranslateSubtitle)
 			r.Delete("/subtitles/{id}", s.handleDeleteSubtitle)
+
+			// Content & IMDb Metadata Hub (TMDB / IMDb Official Ratings Dataset / OMDb / TVMaze / iTunes)
+			r.Get("/metadata/settings", s.handleGetMetadataSettings)
+			r.Put("/metadata/settings", s.handleUpdateMetadataSettings)
+			r.Post("/metadata/imdb/sync", s.handleSyncIMDbDataset)
+			r.Post("/metadata/lookup", s.handleLookupMetadata)
+			r.Get("/metadata/library", s.handleListMetadataLibrary)
+			r.Delete("/metadata/library/{id}", s.handleDeleteMetadataItem)
+			r.Post("/metadata/enrich-vod/{sourceId}", s.handleEnrichSourceVODMetadata)
 
 			// Multi-User Management (Admin Only)
 			r.Group(func(r chi.Router) {

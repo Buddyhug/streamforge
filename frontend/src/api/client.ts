@@ -25,6 +25,7 @@ import type {
   FormatRule,
   GuideSearchHit,
   HealthCheckResult,
+  IMDbSyncStats,
   LanguageOption,
   Layout,
   LayoutChannel,
@@ -33,6 +34,8 @@ import type {
   LoginResponse,
   LogoCatalogEntry,
   ManagedUser,
+  MediaMetadataItem,
+  MetadataSettings,
   ProviderCategory,
   ProviderChannel,
   QualityDeduplicateResult,
@@ -861,5 +864,65 @@ export const api = {
     request<QualityDeduplicateResult>(`/api/v1/layouts/${layoutId}/quality/deduplicate`, {
       method: 'POST',
       body: JSON.stringify(payload),
+    }),
+
+  // Content & IMDb Metadata Hub (TMDB / IMDb Official Dataset / OMDb / TVMaze / iTunes)
+  getMetadataSettings: () => request<MetadataSettings>('/api/v1/metadata/settings'),
+  updateMetadataSettings: (payload: {
+    tmdb_api_key?: string;
+    omdb_api_key?: string;
+    enable_imdb_dataset?: boolean;
+    enable_xc_enrichment?: boolean;
+    enable_epg_enrichment?: boolean;
+    enable_subtitle_id_match?: boolean;
+    enable_smart_collections?: boolean;
+    min_imdb_rating?: number;
+  }) =>
+    request<MetadataSettings>('/api/v1/metadata/settings', {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+  syncIMDbDataset: (minVotes = 500) =>
+    request<IMDbSyncStats>('/api/v1/metadata/imdb/sync', {
+      method: 'POST',
+      body: JSON.stringify({ min_votes: minVotes }),
+    }),
+  lookupMetadata: (payload: {
+    title: string;
+    media_type?: 'auto' | 'movie' | 'series';
+    year?: number;
+    force_refresh?: boolean;
+  }) =>
+    request<{
+      parsed: { clean_title: string; normalized_title: string; year?: number; media_type: string };
+      metadata: MediaMetadataItem;
+    }>('/api/v1/metadata/lookup', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  listMetadataLibrary: (opts: { mediaType?: string; q?: string; minRating?: number; limit?: number } = {}) => {
+    const sp = new URLSearchParams();
+    if (opts.mediaType) sp.set('media_type', opts.mediaType);
+    if (opts.q) sp.set('q', opts.q);
+    if (opts.minRating && opts.minRating > 0) sp.set('min_rating', String(opts.minRating));
+    if (opts.limit) sp.set('limit', String(opts.limit));
+    const qs = sp.toString();
+    return request<{ items: MediaMetadataItem[]; total: number }>(
+      `/api/v1/metadata/library${qs ? `?${qs}` : ''}`,
+    );
+  },
+  deleteMetadataItem: (id: string) =>
+    request<{ deleted: boolean }>(`/api/v1/metadata/library/${id}`, { method: 'DELETE' }),
+  enrichSourceVODMetadata: (sourceId: string, mediaType: 'movie' | 'series', limit = 20) =>
+    request<{
+      media_type: string;
+      catalog_total: number;
+      titles_scanned: number;
+      titles_matched: number;
+      from_cache: number;
+      sample: MediaMetadataItem[];
+    }>(`/api/v1/metadata/enrich-vod/${sourceId}`, {
+      method: 'POST',
+      body: JSON.stringify({ media_type: mediaType, limit }),
     }),
 };

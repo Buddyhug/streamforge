@@ -590,6 +590,58 @@ func (s *Server) handleEnrichLayoutPosters(w http.ResponseWriter, r *http.Reques
 	titlesMatched := 0
 	programmesUpdated := int64(0)
 
+	// Use unified Content Metadata Hub (TMDB + IMDb Ratings + OMDb + TVMaze + iTunes) when available
+	// and not explicitly overridden by tvmazeBaseURL test hook.
+	if s.metadataSvc != nil && s.tvmazeBaseURL == "" {
+		for _, title := range titles {
+			meta, _, err := s.metadataSvc.Lookup(ctx, title, "auto", 0, false)
+			if err != nil || meta == nil {
+				continue
+			}
+			posterURL := meta.PosterURL
+			cleanSummary := meta.Overview
+			genre := ""
+			if len(meta.Genres) > 0 {
+				genre = meta.Genres[0]
+			}
+			ratingStr := ""
+			if meta.IMDbRating > 0 {
+				ratingStr = fmt.Sprintf("IMDb %.1f/10", meta.IMDbRating)
+			} else if meta.ContentRating != "" {
+				ratingStr = meta.ContentRating
+			}
+			if posterURL == "" && cleanSummary == "" && ratingStr == "" {
+				continue
+			}
+
+			tag, execErr := s.pool.Exec(ctx, `
+				UPDATE epg_programmes ep
+				SET
+					icon_url    = CASE WHEN $2 <> '' THEN $2 ELSE ep.icon_url END,
+					description = CASE WHEN COALESCE(ep.description, '') = '' AND $3 <> '' THEN $3 ELSE ep.description END,
+					category    = CASE WHEN COALESCE(ep.category, '') = '' AND $4 <> '' THEN $4 ELSE ep.category END,
+					rating      = CASE WHEN COALESCE(ep.rating, '') = '' AND $5 <> '' THEN $5 ELSE ep.rating END
+				WHERE ep.title = $1
+				  AND ep.epg_channel_id IN (
+				      SELECT lc.epg_channel_id FROM layout_channels lc WHERE lc.layout_id = $6 AND lc.epg_channel_id IS NOT NULL
+				      UNION
+				      SELECT lc.fallback_epg_channel_id FROM layout_channels lc WHERE lc.layout_id = $6 AND lc.fallback_epg_channel_id IS NOT NULL
+				  )
+			`, title, posterURL, cleanSummary, genre, ratingStr, layoutID)
+			if execErr == nil {
+				titlesMatched++
+				programmesUpdated += tag.RowsAffected()
+			}
+		}
+
+		writeJSON(w, http.StatusOK, map[string]any{
+			"titles_scanned":     len(titles),
+			"titles_matched":     titlesMatched,
+			"programmes_updated": programmesUpdated,
+		})
+		return
+	}
+
 	type tvMazeShow struct {
 		Name    string   `json:"name"`
 		Genres  []string `json:"genres"`

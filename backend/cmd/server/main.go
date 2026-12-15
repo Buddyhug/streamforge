@@ -22,6 +22,7 @@ import (
 	"github.com/streamforge/backend/internal/export"
 	"github.com/streamforge/backend/internal/ingest"
 	"github.com/streamforge/backend/internal/layout"
+	"github.com/streamforge/backend/internal/metadata"
 	"github.com/streamforge/backend/internal/notify"
 	"github.com/streamforge/backend/internal/subtitles"
 	"github.com/streamforge/backend/internal/users"
@@ -78,9 +79,12 @@ func main() {
 	usersSvc := users.NewService(pool, cipher)
 	cloudSvc := cloud.NewService(pool, cipher, exportSvc, cfg)
 	notifySvc := notify.NewService(pool, cipher)
+	metadataSvc := metadata.NewService(pool, cipher)
 	subtitlesSvc := subtitles.NewService(pool, cipher, cfg.ExportsDir, aiSvc)
+	subtitlesSvc.SetMediaIDResolver(metadataSvc)
 
 	xcSrv := xc.NewServer(pool, cfg.RedisURL, cipher, exportSvc, cfg.PublicBaseURL)
+	xcSrv.SetMetadataService(metadataSvc)
 	defer xcSrv.Close()
 
 	workerEng, err := worker.NewEngine(
@@ -104,6 +108,7 @@ func main() {
 	)
 	apiServer.SetNotifier(notifySvc)
 	apiServer.SetSubtitlesService(subtitlesSvc)
+	apiServer.SetMetadataService(metadataSvc)
 
 	httpSrv := &http.Server{
 		Addr:              ":" + cfg.Port,

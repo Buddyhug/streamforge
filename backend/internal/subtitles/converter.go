@@ -20,6 +20,8 @@ type ParsedMedia struct {
 	Year    int    `json:"year,omitempty"`
 	Season  int    `json:"season,omitempty"`
 	Episode int    `json:"episode,omitempty"`
+	IMDbID  string `json:"imdb_id,omitempty"`
+	TMDBID  int    `json:"tmdb_id,omitempty"`
 }
 
 var (

@@ -20,6 +20,7 @@ import (
 	"github.com/redis/go-redis/v9"
 	"github.com/streamforge/backend/internal/crypto"
 	"github.com/streamforge/backend/internal/export"
+	"github.com/streamforge/backend/internal/metadata"
 )
 
 // Server implements legacy Xtream Codes API endpoints compatible with TiviMate,
@@ -29,11 +30,17 @@ type Server struct {
 	redisClient   *redis.Client
 	cipher        *crypto.Cipher
 	exportSvc     *export.Service
+	metadataSvc   *metadata.Service
 	publicBaseURL string
 	httpClient    *http.Client
 
 	connMu      sync.Mutex
 	activeConns map[uuid.UUID]int
+}
+
+// SetMetadataService attaches the optional TMDB/IMDb/OMDb metadata enrichment service for VOD & Series.
+func (s *Server) SetMetadataService(m *metadata.Service) {
+	s.metadataSvc = m
 }
 
 // NewServer creates a self-hosted Xtream Codes API Server.

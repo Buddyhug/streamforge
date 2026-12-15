@@ -25,6 +25,11 @@ type TextTranslator interface {
 	TranslateTexts(ctx context.Context, lines []string, targetLanguage string) ([]string, error)
 }
 
+// MediaIDResolver resolves IMDb/TMDB IDs from a movie/show title (implemented by *metadata.Service).
+type MediaIDResolver interface {
+	ResolveIDs(ctx context.Context, rawTitle string, year int, isSeries bool) (imdbID string, tmdbID int)
+}
+
 // SettingsDTO is the public subtitle provider configuration (API key redacted).
 type SettingsDTO struct {
 	Provider         string    `json:"provider"` // opensubtitles | subdl
@@ -81,6 +86,8 @@ type SearchRequest struct {
 	Year      int      `json:"year"`
 	Season    int      `json:"season"`
 	Episode   int      `json:"episode"`
+	IMDbID    string   `json:"imdb_id,omitempty"`
+	TMDBID    int      `json:"tmdb_id,omitempty"`
 	Languages []string `json:"languages"`
 }
 
@@ -105,9 +112,15 @@ type Service struct {
 	cipher               *crypto.Cipher
 	subtitlesDir         string
 	translator           TextTranslator
+	idResolver           MediaIDResolver
 	httpClient           *http.Client
 	openSubtitlesBaseURL string
 	subdlBaseURL         string
+}
+
+// SetMediaIDResolver attaches the optional IMDb/TMDB metadata resolver for exact subtitle ID matching.
+func (s *Service) SetMediaIDResolver(r MediaIDResolver) {
+	s.idResolver = r
 }
 
 // NewService constructs a Subtitle Service.
@@ -234,8 +247,21 @@ func (s *Service) SearchExternal(ctx context.Context, req SearchRequest) (string
 	if req.Episode > 0 {
 		parsed.Episode = req.Episode
 	}
+	if strings.TrimSpace(req.IMDbID) != "" {
+		parsed.IMDbID = strings.TrimSpace(req.IMDbID)
+	}
+	if req.TMDBID > 0 {
+		parsed.TMDBID = req.TMDBID
+	}
 	if strings.TrimSpace(parsed.Title) == "" {
 		return "", parsed, nil, errors.New("movie or show title is required")
+	}
+
+	// Auto-resolve exact IMDb / TMDB IDs from Content Metadata Hub when not explicitly supplied.
+	if parsed.IMDbID == "" && parsed.TMDBID == 0 && s.idResolver != nil {
+		imdbID, tmdbID := s.idResolver.ResolveIDs(ctx, parsed.Title, parsed.Year, parsed.Season > 0 || parsed.Episode > 0)
+		parsed.IMDbID = imdbID
+		parsed.TMDBID = tmdbID
 	}
 
 	provider, apiKey, defaultLangs, _, _ := s.loadProviderCreds(ctx)
@@ -260,6 +286,11 @@ func (s *Service) SearchExternal(ctx context.Context, req SearchRequest) (string
 
 func (s *Service) searchOpenSubtitles(ctx context.Context, apiKey string, media ParsedMedia, langs []string) ([]ExternalSearchHit, error) {
 	q := url.Values{}
+	if media.IMDbID != "" {
+		q.Set("imdb_id", strings.TrimPrefix(strings.ToLower(media.IMDbID), "tt"))
+	} else if media.TMDBID > 0 {
+		q.Set("tmdb_id", strconv.Itoa(media.TMDBID))
+	}
 	q.Set("query", media.Title)
 	if media.Year > 0 {
 		q.Set("year", strconv.Itoa(media.Year))
@@ -343,6 +374,11 @@ func (s *Service) searchOpenSubtitles(ctx context.Context, apiKey string, media 
 func (s *Service) searchSubDL(ctx context.Context, apiKey string, media ParsedMedia, langs []string) ([]ExternalSearchHit, error) {
 	q := url.Values{}
 	q.Set("api_key", apiKey)
+	if media.IMDbID != "" {
+		q.Set("imdb_id", media.IMDbID)
+	} else if media.TMDBID > 0 {
+		q.Set("tmdb_id", strconv.Itoa(media.TMDBID))
+	}
 	q.Set("film_name", media.Title)
 	if media.Year > 0 {
 		q.Set("year", strconv.Itoa(media.Year))
