@@ -220,6 +220,7 @@ func (s *Server) Router() http.Handler {
 				r.Post("/sundayroom/destinations", s.handleCreateSundayRoomDestination)
 				r.Delete("/sundayroom/destinations/{id}", s.handleDeleteSundayRoomDestination)
 				r.Post("/sundayroom/destinations/{id}/publish", s.handlePublishSundayRoomDestination)
+				r.Post("/sundayroom/destinations/{id}/publish-guide", s.handlePublishSundayRoomGuide)
 
 				// Logos, Built-in Logo Pack Library & Custom Logo Pack Importer
 				r.Post("/logos/upload", s.handleUploadLogo)
