@@ -121,3 +121,18 @@ func (s *Service) DeleteDestination(ctx context.Context, id uuid.UUID) error {
 	}
 	return nil
 }
+
+func (s *Service) Publish(ctx context.Context, id uuid.UUID, manifest Manifest, attempts int, delay time.Duration) (Acknowledgement, error) {
+	view, credential, err := s.Credential(ctx, id)
+	if err != nil {
+		return Acknowledgement{}, err
+	}
+	ack, err := (Publisher{BaseURL: view.Endpoint}).PublishWithRetry(ctx, manifest, credential, attempts, delay)
+	if err != nil {
+		return Acknowledgement{}, err
+	}
+	if err := s.RecordAcknowledgement(ctx, id, ack, manifest.PublishedAt); err != nil {
+		return Acknowledgement{}, err
+	}
+	return ack, nil
+}

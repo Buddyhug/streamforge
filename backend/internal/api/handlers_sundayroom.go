@@ -3,9 +3,11 @@ package api
 import (
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
+	"github.com/streamforge/backend/internal/sundayroom"
 )
 
 type createSundayRoomDestinationRequest struct {
@@ -29,6 +31,29 @@ func (s *Server) handleDeleteSundayRoomDestination(w http.ResponseWriter, r *htt
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"deleted": true})
+}
+
+func (s *Server) handlePublishSundayRoomDestination(w http.ResponseWriter, r *http.Request) {
+	if s.sundayroomSvc == nil {
+		writeError(w, http.StatusNotImplemented, "sundayroom_unconfigured", "SundayRoom publishing is not configured")
+		return
+	}
+	id, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_destination_id", "destination id is invalid")
+		return
+	}
+	var manifest sundayroom.Manifest
+	if err := decodeJSON(r, &manifest); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_manifest", "manifest body is invalid")
+		return
+	}
+	ack, err := s.sundayroomSvc.Publish(r.Context(), id, manifest, 3, time.Second)
+	if err != nil {
+		writeError(w, http.StatusBadGateway, "sundayroom_publish_failed", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, ack)
 }
 
 func (s *Server) handleListSundayRoomDestinations(w http.ResponseWriter, r *http.Request) {
