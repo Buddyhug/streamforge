@@ -765,7 +765,7 @@ export function LayoutsPage() {
   return (
     <div className="space-y-4">
       {/* Top Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="app-panel p-4 flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-2.5">
           <Layers className="w-5 h-5 text-indigo-400" />
           <select
@@ -775,7 +775,7 @@ export function LayoutsPage() {
               setSelectedGroupId(null);
               setSelectedChannelIds(new Set());
             }}
-            className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm font-medium text-white min-w-[220px]"
+            className="rounded-lg border border-white/[.12] bg-slate-950/80 px-3 py-2 text-sm font-medium text-white min-w-[220px]"
           >
             {(layoutsQuery.data?.layouts ?? []).length === 0 && (
               <option value="">No layouts yet — create one</option>
@@ -793,7 +793,7 @@ export function LayoutsPage() {
               value={newLayoutName}
               onChange={(e) => setNewLayoutName(e.target.value)}
               placeholder="New layout name..."
-              className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white focus:border-indigo-500 focus:outline-none"
+              className="rounded-lg border border-white/[.12] bg-slate-950/80 px-3 py-2 text-xs text-white placeholder:text-slate-600 focus:border-indigo-500 focus:outline-none"
             />
             <button
               type="submit"
