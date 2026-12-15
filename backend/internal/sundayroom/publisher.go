@@ -61,6 +61,34 @@ func (p Publisher) Publish(ctx context.Context, manifest Manifest, credential st
 	return ack, nil
 }
 
+// PublishWithRetry retries a publish with the same idempotency key. The
+// caller controls the bounded attempt count and delay so workers can apply
+// their own scheduling policy without hiding retries inside the HTTP client.
+func (p Publisher) PublishWithRetry(ctx context.Context, manifest Manifest, credential string, attempts int, delay time.Duration) (Acknowledgement, error) {
+	if attempts < 1 {
+		return Acknowledgement{}, fmt.Errorf("retry attempts must be at least one")
+	}
+	var lastErr error
+	for attempt := 0; attempt < attempts; attempt++ {
+		ack, err := p.Publish(ctx, manifest, credential)
+		if err == nil {
+			return ack, nil
+		}
+		lastErr = err
+		if attempt == attempts-1 {
+			break
+		}
+		timer := time.NewTimer(delay)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return Acknowledgement{}, ctx.Err()
+		case <-timer.C:
+		}
+	}
+	return Acknowledgement{}, fmt.Errorf("publish failed after %d attempts: %w", attempts, lastErr)
+}
+
 func NewManifest(revision, idempotency string, publishedAt time.Time, channels []Channel) Manifest {
 	return Manifest{Version: ManifestVersion, Revision: revision, PublishedAt: publishedAt, Idempotency: idempotency, Channels: channels}
 }

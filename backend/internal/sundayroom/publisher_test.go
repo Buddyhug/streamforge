@@ -43,3 +43,29 @@ func TestPublisherSendsManifestAndAcceptsMatchingAck(t *testing.T) {
 		t.Fatalf("publish failed: ack=%+v err=%v", ack, err)
 	}
 }
+
+func TestPublisherRetriesWithSameIdempotencyKey(t *testing.T) {
+	attempts := 0
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		attempts++
+		if r.Header.Get("Idempotency-Key") != "publish-retry" {
+			t.Fatalf("missing stable idempotency key")
+		}
+		if attempts == 1 {
+			http.Error(w, "temporary failure", http.StatusServiceUnavailable)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(Acknowledgement{Revision: "rev-retry", Idempotency: "publish-retry", Status: StatusAccepted})
+	}))
+	defer server.Close()
+	client := &http.Client{Transport: roundTripperFunc(func(req *http.Request) (*http.Response, error) {
+		mapped := req.Clone(req.Context())
+		mapped.URL.Scheme = "https"
+		mapped.URL.Host = serverURLHost(server.URL)
+		return server.Client().Transport.RoundTrip(mapped)
+	})}
+	ack, err := (Publisher{Client: client, BaseURL: "https://room.example.com"}).PublishWithRetry(context.Background(), NewManifest("rev-retry", "publish-retry", time.Now().UTC(), nil), "", 2, 0)
+	if err != nil || ack.Status != StatusAccepted || attempts != 2 {
+		t.Fatalf("retry failed: ack=%+v attempts=%d err=%v", ack, attempts, err)
+	}
+}
