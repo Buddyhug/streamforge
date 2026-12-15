@@ -110,3 +110,14 @@ func (s *Service) RecordAcknowledgement(ctx context.Context, id uuid.UUID, ack A
 	}
 	return nil
 }
+
+func (s *Service) DeleteDestination(ctx context.Context, id uuid.UUID) error {
+	result, err := s.pool.Exec(ctx, `DELETE FROM sundayroom_destinations WHERE id = $1`, id)
+	if err != nil {
+		return fmt.Errorf("delete SundayRoom destination: %w", err)
+	}
+	if result.RowsAffected() == 0 {
+		return fmt.Errorf("SundayRoom destination not found")
+	}
+	return nil
+}

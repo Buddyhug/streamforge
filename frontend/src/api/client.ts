@@ -968,6 +968,8 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
+  deleteSundayRoomDestination: (id: string) =>
+    request<{ deleted: boolean }>(`/api/v1/sundayroom/destinations/${id}`, { method: 'DELETE' }),
 
   // Dedicated Full-Screen Watch Portal (Live TV, VOD Movies, TV Series)
   getWatchCatalog: () => request<WatchCatalog>('/api/v1/watch/catalog'),

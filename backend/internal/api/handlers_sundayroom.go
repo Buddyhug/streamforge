@@ -3,12 +3,32 @@ package api
 import (
 	"net/http"
 	"strings"
+
+	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
 )
 
 type createSundayRoomDestinationRequest struct {
 	Name       string `json:"name"`
 	Endpoint   string `json:"endpoint"`
 	Credential string `json:"credential"`
+}
+
+func (s *Server) handleDeleteSundayRoomDestination(w http.ResponseWriter, r *http.Request) {
+	if s.sundayroomSvc == nil {
+		writeError(w, http.StatusNotImplemented, "sundayroom_unconfigured", "SundayRoom publishing is not configured")
+		return
+	}
+	id, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_destination_id", "destination id is invalid")
+		return
+	}
+	if err := s.sundayroomSvc.DeleteDestination(r.Context(), id); err != nil {
+		writeError(w, http.StatusNotFound, "destination_delete_failed", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"deleted": true})
 }
 
 func (s *Server) handleListSundayRoomDestinations(w http.ResponseWriter, r *http.Request) {

@@ -218,6 +218,7 @@ func (s *Server) Router() http.Handler {
 				r.Put("/tv-setup/base-url", s.handleUpdatePublicBaseURL)
 				r.Get("/sundayroom/destinations", s.handleListSundayRoomDestinations)
 				r.Post("/sundayroom/destinations", s.handleCreateSundayRoomDestination)
+				r.Delete("/sundayroom/destinations/{id}", s.handleDeleteSundayRoomDestination)
 
 				// Logos, Built-in Logo Pack Library & Custom Logo Pack Importer
 				r.Post("/logos/upload", s.handleUploadLogo)
