@@ -134,6 +134,7 @@ func (s *Server) handleQualityDeduplicate(w http.ResponseWriter, r *http.Request
 		Action             string     `json:"action"` // hide (default) | delete
 		DemoteToBackups    bool       `json:"demote_to_backups"`
 		HideOfflineSingles bool       `json:"hide_offline_singles"`
+		SDOnlyWhenHDExists bool       `json:"sd_only_when_hd_exists"`
 		MaxProbes          int        `json:"max_probes"`
 	}
 	if err := decodeJSON(r, &req); err != nil {
@@ -357,6 +358,12 @@ func (s *Server) handleQualityDeduplicate(w http.ResponseWriter, r *http.Request
 		winner := dtos[0]
 		winner.Outcome = "keep"
 
+		// In "Hide/Remove SD only when HD/FHD/4K exists" mode:
+		// Skip the entire cluster if the best working stream isn't at least HD (>= 720p).
+		if req.SDOnlyWhenHDExists && (winner.Status == "offline" || winner.HeightPx < 720) {
+			continue
+		}
+
 		// Find winner's existing backups
 		var winnerBackups []uuid.UUID
 		seenBackup := map[uuid.UUID]bool{winner.ProviderChannelID: true}
@@ -374,6 +381,10 @@ func (s *Server) handleQualityDeduplicate(w http.ResponseWriter, r *http.Request
 
 		demoted := make([]qualityCandidateDTO, 0, len(dtos)-1)
 		for _, dup := range dtos[1:] {
+			// In SD-only mode, leave other HD/FHD/4K variants visible and only hide/delete SD streams (< 720p)
+			if req.SDOnlyWhenHDExists && dup.HeightPx >= 720 {
+				continue
+			}
 			canDemoteToBackup := req.DemoteToBackups && dup.Status != "offline" && !seenBackup[dup.ProviderChannelID] && len(winnerBackups) < 5
 			if canDemoteToBackup {
 				seenBackup[dup.ProviderChannelID] = true
@@ -397,6 +408,10 @@ func (s *Server) handleQualityDeduplicate(w http.ResponseWriter, r *http.Request
 					_, _ = s.pool.Exec(ctx, `UPDATE layout_channels SET is_hidden = TRUE WHERE id = $1 AND layout_id = $2`, dup.LayoutChannelID, layoutID)
 				}
 			}
+		}
+
+		if len(demoted) == 0 {
+			continue
 		}
 
 		if !req.DryRun && req.DemoteToBackups && len(winnerBackups) > 0 {

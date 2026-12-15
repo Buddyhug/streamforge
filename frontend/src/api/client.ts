@@ -854,6 +854,7 @@ export const api = {
       action: 'hide' | 'delete';
       demote_to_backups: boolean;
       hide_offline_singles: boolean;
+      sd_only_when_hd_exists?: boolean;
       max_probes?: number;
     },
   ) =>

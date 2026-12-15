@@ -44,6 +44,7 @@ export function QualityDeduplicateModal({
   const [probeStreams, setProbeStreams] = useState(true);
   const [demoteToBackups, setDemoteToBackups] = useState(true);
   const [hideOfflineSingles, setHideOfflineSingles] = useState(false);
+  const [sdOnlyWhenHD, setSdOnlyWhenHD] = useState(false);
   const [action, setAction] = useState<'hide' | 'delete'>('hide');
   const [preview, setPreview] = useState<QualityDeduplicateResult | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -57,6 +58,7 @@ export function QualityDeduplicateModal({
         action,
         demote_to_backups: demoteToBackups,
         hide_offline_singles: hideOfflineSingles,
+        sd_only_when_hd_exists: sdOnlyWhenHD,
         max_probes: 80,
       }),
     onSuccess: (res) => {
@@ -100,6 +102,45 @@ export function QualityDeduplicateModal({
           </div>
           <button type="button" onClick={onClose} className="text-slate-400 hover:text-white">
             <X className="w-5 h-5" />
+          </button>
+        </div>
+
+        {/* Cleanup Mode Presets */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+          <button
+            type="button"
+            onClick={() => {
+              setSdOnlyWhenHD(false);
+              setPreview(null);
+            }}
+            className={`rounded-xl border p-3 text-left transition ${
+              !sdOnlyWhenHD
+                ? 'border-amber-400 bg-amber-500/15 text-white'
+                : 'border-slate-800 bg-slate-950/60 text-slate-400 hover:border-slate-700'
+            }`}
+          >
+            <div className="font-semibold text-white">Keep Only #1 Highest Quality (Deduplicate All)</div>
+            <p className="text-[11px] text-slate-400 mt-0.5">
+              Hides or deletes all duplicate feeds per channel, keeping only the top working 4K / 1080p / 720p stream.
+            </p>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setSdOnlyWhenHD(true);
+              setPreview(null);
+            }}
+            className={`rounded-xl border p-3 text-left transition ${
+              sdOnlyWhenHD
+                ? 'border-indigo-400 bg-indigo-500/15 text-white'
+                : 'border-slate-800 bg-slate-950/60 text-slate-400 hover:border-slate-700'
+            }`}
+          >
+            <div className="font-semibold text-white">Hide / Remove SD Only When HD Exists</div>
+            <p className="text-[11px] text-slate-400 mt-0.5">
+              Only removes or hides SD (&lt;720p) feeds when a working HD / FHD / 4K version exists—keeps SD if no HD version exists.
+            </p>
           </button>
         </div>
 

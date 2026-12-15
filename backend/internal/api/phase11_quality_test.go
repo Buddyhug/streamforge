@@ -153,6 +153,25 @@ func TestPhase11QualityProbeAndBestQualityDeduplicate(t *testing.T) {
 		t.Fatalf("expected US | ESPN FHD 60FPS (1080p, 6800kbps, 60fps) to win, got %+v", win)
 	}
 
+	// 1b. Test SD-Only-When-HD-Exists mode (dry-run): should ONLY target lcSD (480p), leaving 720p HD & 1080p FHD untouched!
+	sdOnlyRes := doReq(http.MethodPost, "/api/v1/layouts/"+layoutID.String()+"/quality/deduplicate", map[string]any{
+		"dry_run":                true,
+		"probe_streams":          false,
+		"action":                 "hide",
+		"sd_only_when_hd_exists": true,
+	})
+	if sdOnlyRes.Code != http.StatusOK {
+		t.Fatalf("sd_only_when_hd_exists dry-run status=%d body=%s", sdOnlyRes.Code, sdOnlyRes.Body.String())
+	}
+	var sdOnlyBody struct {
+		DuplicatesAffected int                 `json:"duplicates_affected"`
+		Clusters           []qualityClusterDTO `json:"clusters"`
+	}
+	_ = json.Unmarshal(sdOnlyRes.Body.Bytes(), &sdOnlyBody)
+	if sdOnlyBody.DuplicatesAffected != 1 || len(sdOnlyBody.Clusters) != 1 || sdOnlyBody.Clusters[0].Demoted[0].LayoutChannelID != lcSD {
+		t.Fatalf("expected sd_only_when_hd_exists to target ONLY lcSD (480p), got %+v", sdOnlyBody)
+	}
+
 	// 2. Apply best-quality deduplication (no need to re-probe since DB telemetry is now fresh)
 	applyRes := doReq(http.MethodPost, "/api/v1/layouts/"+layoutID.String()+"/quality/deduplicate", map[string]any{
 		"dry_run":           false,
