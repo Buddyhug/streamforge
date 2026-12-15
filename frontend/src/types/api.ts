@@ -16,6 +16,36 @@ export interface SundayRoomDestination {
   last_published_at?: string;
 }
 
+export interface SundayRoomManifest {
+  version: string;
+  revision: string;
+  published_at: string;
+  idempotency_key: string;
+  channels: Array<{
+    channel_id: string;
+    name: string;
+    logo?: string;
+    position: number;
+    programs: Array<{
+      program_id: string;
+      title: string;
+      description?: string;
+      starts_at: string;
+      ends_at: string;
+      playback_url?: string;
+      artwork?: string;
+      subtitles?: string[];
+    }>;
+  }>;
+}
+
+export interface SundayRoomAcknowledgement {
+  revision: string;
+  status: 'accepted' | 'rejected' | 'superseded';
+  message?: string;
+  idempotency_key: string;
+}
+
 export interface LoginResponse {
   token: string;
   expires_at: string;

@@ -52,6 +52,8 @@ import type {
   TVSetupInfo,
   UserInfo,
   SundayRoomDestination,
+  SundayRoomAcknowledgement,
+  SundayRoomManifest,
   VODMovieItem,
   WatchCatalog,
   WatchSeason,
@@ -970,6 +972,11 @@ export const api = {
     }),
   deleteSundayRoomDestination: (id: string) =>
     request<{ deleted: boolean }>(`/api/v1/sundayroom/destinations/${id}`, { method: 'DELETE' }),
+  publishSundayRoomDestination: (id: string, manifest: SundayRoomManifest) =>
+    request<SundayRoomAcknowledgement>(`/api/v1/sundayroom/destinations/${id}/publish`, {
+      method: 'POST',
+      body: JSON.stringify(manifest),
+    }),
 
   // Dedicated Full-Screen Watch Portal (Live TV, VOD Movies, TV Series)
   getWatchCatalog: () => request<WatchCatalog>('/api/v1/watch/catalog'),
