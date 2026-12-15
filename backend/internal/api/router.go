@@ -153,6 +153,7 @@ func (s *Server) Router() http.Handler {
 			r.Post("/auth/rotate-xc-password", s.handleRotateXCPassword)
 			r.Get("/dashboard", s.handleDashboard)
 			r.Get("/languages", s.handleListLanguages)
+			r.Get("/regions", s.handleListRegions)
 
 			// Logos, Built-in Logo Pack Library & Custom Logo Pack Importer
 			r.Post("/logos/upload", s.handleUploadLogo)
@@ -222,6 +223,7 @@ func (s *Server) Router() http.Handler {
 
 			r.Get("/layouts/{id}/groups", s.handleListLayoutGroups)
 			r.Post("/layouts/{id}/groups", s.handleCreateLayoutGroup)
+			r.Post("/layouts/{id}/groups/regional", s.handleCreateRegionalGroup)
 			r.Patch("/layouts/{id}/groups/reorder", s.handleReorderLayoutGroups)
 			r.Post("/layouts/{id}/groups/merge", s.handleMergeLayoutGroups)
 			r.Patch("/layouts/{id}/groups/{groupId}", s.handleUpdateLayoutGroup)

@@ -30,6 +30,7 @@ import {
   Image as ImageIcon,
   Layers,
   Link2,
+  MapPin,
   Play,
   Plus,
   RefreshCw,
@@ -53,6 +54,7 @@ import { ChannelBackupModal } from '../components/epg/ChannelBackupModal';
 import { AutoFailoverModal } from '../components/epg/AutoFailoverModal';
 import { EPGHealthModal } from '../components/epg/EPGHealthModal';
 import { QualityDeduplicateModal } from '../components/epg/QualityDeduplicateModal';
+import { RegionalGroupModal } from '../components/epg/RegionalGroupModal';
 import { ChannelPlayerModal } from '../components/player/ChannelPlayerModal';
 
 interface SortableGroupItemProps {
@@ -394,6 +396,7 @@ export function LayoutsPage() {
   const [showAutoFailover, setShowAutoFailover] = useState(false);
   const [showEPGHealth, setShowEPGHealth] = useState(false);
   const [showQualityModal, setShowQualityModal] = useState(false);
+  const [showRegionalModal, setShowRegionalModal] = useState(false);
   const [previewChannel, setPreviewChannel] = useState<LayoutChannel | null>(null);
   const [autoHideDead, setAutoHideDead] = useState(false);
   const [showDuplicateModal, setShowDuplicateModal] = useState(false);
@@ -805,6 +808,15 @@ export function LayoutsPage() {
 
         {activeLayout && (
           <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setShowRegionalModal(true)}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600/20 border border-emerald-500/40 hover:bg-emerald-600/30 px-3 py-2 text-xs font-semibold text-emerald-300"
+              title="Add an auto-syncing Local TV & Regional Sports group by Region (Tri-State, East Coast...) or US State"
+            >
+              <MapPin className="w-3.5 h-3.5" />
+              By Region / State
+            </button>
             <button
               type="button"
               onClick={() => autoSyncMutation.mutate()}
@@ -1682,6 +1694,18 @@ export function LayoutsPage() {
           groupId={selectedGroupId}
           onClose={() => setShowQualityModal(false)}
           onApplied={(msg) => {
+            setStatusBanner(msg);
+            invalidateLayoutData();
+          }}
+        />
+      )}
+
+      {showRegionalModal && activeLayout && (
+        <RegionalGroupModal
+          layoutId={activeLayout.id}
+          layoutName={activeLayout.name}
+          onClose={() => setShowRegionalModal(false)}
+          onCreated={(msg) => {
             setStatusBanner(msg);
             invalidateLayoutData();
           }}

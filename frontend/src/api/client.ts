@@ -39,6 +39,8 @@ import type {
   ProviderCategory,
   ProviderChannel,
   QualityDeduplicateResult,
+  RegionOption,
+  RegionalGroupResult,
   Source,
   SourceSyncStats,
   StudioBackupFile,
@@ -924,5 +926,26 @@ export const api = {
     }>(`/api/v1/metadata/enrich-vod/${sourceId}`, {
       method: 'POST',
       body: JSON.stringify({ media_type: mediaType, limit }),
+    }),
+
+  // US Regions & State-Based Local TV Programming
+  listRegions: () => request<{ regions: RegionOption[] }>('/api/v1/regions'),
+  createRegionalGroup: (
+    layoutId: string,
+    payload: {
+      region_id?: string;
+      states?: string[];
+      source_id?: string;
+      group_name?: string;
+      starting_number?: number;
+      include_locals?: boolean;
+      include_regional_sports?: boolean;
+      auto_map_epg?: boolean;
+      dry_run: boolean;
+    },
+  ) =>
+    request<RegionalGroupResult>(`/api/v1/layouts/${layoutId}/groups/regional`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
     }),
 };

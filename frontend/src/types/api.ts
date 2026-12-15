@@ -780,3 +780,35 @@ export interface IMDbSyncStats {
   min_votes_filter: number;
   duration_ms: number;
 }
+
+export interface RegionOption {
+  id: string;
+  name: string;
+  kind: 'region' | 'state';
+  states: string[];
+  description: string;
+  sports_hint?: string;
+  include_regex: string;
+  sports_regex?: string;
+}
+
+export interface RegionalGroupResult {
+  dry_run: boolean;
+  group_name: string;
+  states: string[];
+  include_regex: string;
+  linked_categories: string[];
+  local_channels_found?: number;
+  regional_sports_found?: number;
+  total_channels_found?: number;
+  local_channels_added?: number;
+  regional_sports_added?: number;
+  total_channels_added?: number;
+  epg_newly_mapped?: number;
+  sample: Array<{
+    id: string;
+    raw_name: string;
+    category: string;
+    kind: 'local' | 'regional_sports';
+  }>;
+}
