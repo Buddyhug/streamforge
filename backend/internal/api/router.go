@@ -23,6 +23,7 @@ import (
 	"github.com/streamforge/backend/internal/metadata"
 	"github.com/streamforge/backend/internal/notify"
 	"github.com/streamforge/backend/internal/subtitles"
+	"github.com/streamforge/backend/internal/sundayroom"
 	"github.com/streamforge/backend/internal/users"
 	"github.com/streamforge/backend/internal/worker"
 	"github.com/streamforge/backend/internal/xc"
@@ -30,22 +31,23 @@ import (
 
 // Server wires all HTTP routes (Editor REST API + Self-Hosted Xtream Codes API) and services.
 type Server struct {
-	pool       *pgxpool.Pool
-	cipher     *crypto.Cipher
-	authSvc    *auth.Service
-	ingestSvc  *ingest.Service
-	epgSvc     *epg.Service
-	aedSvc     *aed.Service
-	aiSvc      *ai.Service
-	layoutSvc  *layout.Service
-	exportSvc  *export.Service
-	usersSvc      *users.Service
-	cloudSvc      *cloud.Service
-	notifySvc     *notify.Service
-	subtitlesSvc  *subtitles.Service
-	metadataSvc   *metadata.Service
-	workerEng     *worker.Engine
-	xcSrv         *xc.Server
+	pool              *pgxpool.Pool
+	cipher            *crypto.Cipher
+	authSvc           *auth.Service
+	ingestSvc         *ingest.Service
+	epgSvc            *epg.Service
+	aedSvc            *aed.Service
+	aiSvc             *ai.Service
+	layoutSvc         *layout.Service
+	exportSvc         *export.Service
+	usersSvc          *users.Service
+	cloudSvc          *cloud.Service
+	notifySvc         *notify.Service
+	subtitlesSvc      *subtitles.Service
+	metadataSvc       *metadata.Service
+	sundayroomSvc     *sundayroom.Service
+	workerEng         *worker.Engine
+	xcSrv             *xc.Server
 	exportsDir        string
 	logosDir          string
 	tvmazeBaseURL     string
@@ -78,6 +80,11 @@ func (s *Server) SetMetadataService(m *metadata.Service) {
 	s.metadataSvc = m
 }
 
+// SetSundayRoomService attaches the optional SundayRoom publishing service.
+func (s *Server) SetSundayRoomService(sr *sundayroom.Service) {
+	s.sundayroomSvc = sr
+}
+
 // SetTVMazeBaseURL overrides the TVMaze metadata API host (used in automated tests).
 func (s *Server) SetTVMazeBaseURL(u string) {
 	s.tvmazeBaseURL = u
@@ -102,18 +109,18 @@ func NewServer(
 	logosDir string,
 ) *Server {
 	return &Server{
-		pool:       pool,
-		cipher:     cipher,
-		authSvc:    authSvc,
-		ingestSvc:  ingestSvc,
-		epgSvc:     epgSvc,
-		aedSvc:     aedSvc,
-		aiSvc:      aiSvc,
-		layoutSvc:  layoutSvc,
-		exportSvc:  exportSvc,
-		usersSvc:   usersSvc,
-		cloudSvc:   cloudSvc,
-		workerEng:  workerEng,
+		pool:              pool,
+		cipher:            cipher,
+		authSvc:           authSvc,
+		ingestSvc:         ingestSvc,
+		epgSvc:            epgSvc,
+		aedSvc:            aedSvc,
+		aiSvc:             aiSvc,
+		layoutSvc:         layoutSvc,
+		exportSvc:         exportSvc,
+		usersSvc:          usersSvc,
+		cloudSvc:          cloudSvc,
+		workerEng:         workerEng,
 		xcSrv:             xcSrv,
 		exportsDir:        exportsDir,
 		logosDir:          logosDir,
@@ -209,6 +216,8 @@ func (s *Server) Router() http.Handler {
 				r.Use(requireAdmin)
 
 				r.Put("/tv-setup/base-url", s.handleUpdatePublicBaseURL)
+				r.Get("/sundayroom/destinations", s.handleListSundayRoomDestinations)
+				r.Post("/sundayroom/destinations", s.handleCreateSundayRoomDestination)
 
 				// Logos, Built-in Logo Pack Library & Custom Logo Pack Importer
 				r.Post("/logos/upload", s.handleUploadLogo)

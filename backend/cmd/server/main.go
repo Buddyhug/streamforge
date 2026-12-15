@@ -25,6 +25,7 @@ import (
 	"github.com/streamforge/backend/internal/metadata"
 	"github.com/streamforge/backend/internal/notify"
 	"github.com/streamforge/backend/internal/subtitles"
+	"github.com/streamforge/backend/internal/sundayroom"
 	"github.com/streamforge/backend/internal/users"
 	"github.com/streamforge/backend/internal/worker"
 	"github.com/streamforge/backend/internal/xc"
@@ -82,6 +83,7 @@ func main() {
 	metadataSvc := metadata.NewService(pool, cipher)
 	subtitlesSvc := subtitles.NewService(pool, cipher, cfg.ExportsDir, aiSvc)
 	subtitlesSvc.SetMediaIDResolver(metadataSvc)
+	sundayroomSvc := sundayroom.NewService(pool, cipher)
 
 	xcSrv := xc.NewServer(pool, cfg.RedisURL, cipher, exportSvc, cfg.PublicBaseURL)
 	xcSrv.SetMetadataService(metadataSvc)
@@ -114,6 +116,7 @@ func main() {
 	apiServer.SetNotifier(notifySvc)
 	apiServer.SetSubtitlesService(subtitlesSvc)
 	apiServer.SetMetadataService(metadataSvc)
+	apiServer.SetSundayRoomService(sundayroomSvc)
 
 	httpSrv := &http.Server{
 		Addr:              ":" + cfg.Port,
