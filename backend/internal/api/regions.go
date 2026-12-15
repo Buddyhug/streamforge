@@ -331,7 +331,7 @@ func (s *Server) handleCreateRegionalGroup(w http.ResponseWriter, r *http.Reques
 		  AND is_active = TRUE
 		  AND ($1::uuid IS NULL OR source_id = $1)
 		  AND (
-		      name ~* '(?:^|\b)(?:local|locals|abc|cbs|fox|nbc|cw|pbs|spectrum)(?:\b|$)'
+		      name ~* '\y(?:local|locals|abc|cbs|fox|nbc|cw|pbs|spectrum)\y'
 		  )
 		  AND name !~* '(?:fox\s+one|fox\s+sports|nbc\s+sports|cbs\s+sports|24/7|latino|latin)'
 		ORDER BY name ASC
