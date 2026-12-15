@@ -70,6 +70,7 @@ func main() {
 	aedSvc := aed.NewService(pool, cipher, sportsProvider)
 	aiSvc := ai.NewService(pool, cfg.RedisURL, cipher, cfg)
 	defer aiSvc.Close()
+	aedSvc.SetAIParser(aiSvc)
 	layoutSvc := layout.NewService(pool)
 	exportSvc := export.NewService(pool, cipher)
 	usersSvc := users.NewService(pool, cipher)

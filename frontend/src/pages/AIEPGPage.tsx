@@ -1,8 +1,8 @@
 import { FormEvent, useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Brain, Check, CheckCircle2, Plug, Sparkles } from 'lucide-react';
+import { Brain, Check, CheckCircle2, Languages, Plug, Sparkles } from 'lucide-react';
 import { api } from '../api/client';
-import type { AISettings, AISmartMapResult } from '../types/api';
+import type { AIEnrichResult, AISettings, AISmartMapResult } from '../types/api';
 
 const MODEL_DEFAULTS: Record<AISettings['provider'], string> = {
   gemini: 'gemini-2.5-flash',
@@ -29,6 +29,14 @@ export function AIEPGPage() {
   const [scanResult, setScanResult] = useState<AISmartMapResult | null>(null);
   const [approvedIds, setApprovedIds] = useState<Set<string>>(new Set());
   const [mapperMsg, setMapperMsg] = useState<string | null>(null);
+
+  // Guide Enricher & Translator State
+  const [fillMissing, setFillMissing] = useState(true);
+  const [targetLanguage, setTargetLanguage] = useState('');
+  const [enrichLimit, setEnrichLimit] = useState(30);
+  const [enrichResult, setEnrichResult] = useState<AIEnrichResult | null>(null);
+  const [approvedEnrichIds, setApprovedEnrichIds] = useState<Set<number>>(new Set());
+  const [enrichMsg, setEnrichMsg] = useState<string | null>(null);
 
   const settingsQuery = useQuery({
     queryKey: ['ai-settings'],
@@ -111,6 +119,45 @@ export function AIEPGPage() {
       void qc.invalidateQueries({ queryKey: ['layout-channels', activeLayoutId] });
     },
     onError: (err) => setMapperMsg(err instanceof Error ? err.message : 'Failed to apply matches'),
+  });
+
+  const enrichAnalyzeMutation = useMutation({
+    mutationFn: () =>
+      api.aiEnrichEPG(activeLayoutId, {
+        dry_run: true,
+        fill_missing_descriptions: fillMissing,
+        target_language: targetLanguage,
+        limit: enrichLimit,
+      }),
+    onSuccess: (res) => {
+      setEnrichResult(res);
+      setApprovedEnrichIds(new Set(res.suggestions.map((s) => s.programme_id)));
+      setEnrichMsg(
+        `Scanned ${res.scanned} programme(s) via ${res.provider} in ${res.duration_ms}ms — prepared ${res.enriched} enrichment/translation update(s).`,
+      );
+    },
+    onError: (err) => setEnrichMsg(err instanceof Error ? err.message : 'AI enrichment failed'),
+  });
+
+  const enrichApplyMutation = useMutation({
+    mutationFn: () => {
+      const updates = (enrichResult?.suggestions ?? [])
+        .filter((s) => approvedEnrichIds.has(s.programme_id))
+        .map((s) => ({
+          programme_id: s.programme_id,
+          new_title: s.new_title,
+          new_sub_title: s.new_sub_title,
+          new_description: s.new_description,
+          new_category: s.new_category,
+        }));
+      return api.applyAIEnrichEPG(activeLayoutId, updates);
+    },
+    onSuccess: (res) => {
+      setEnrichMsg(`Applied ${res.applied} programme enrichment/translation update(s).`);
+      setEnrichResult(null);
+      setApprovedEnrichIds(new Set());
+    },
+    onError: (err) => setEnrichMsg(err instanceof Error ? err.message : 'Failed to apply updates'),
   });
 
   const handleSaveSettings = (e: FormEvent) => {
@@ -227,7 +274,7 @@ export function AIEPGPage() {
                 checked={grounding}
                 onChange={(e) => setGrounding(e.target.checked)}
               />
-              Enable Google Search Grounding (for live schedules in upcoming AI PPV/Sports parser)
+              Enable Google Search Grounding (powers live schedule lookups in AED Mode D: Zero-Regex AI PPV/Sports Parser)
             </label>
           ) : (
             <span className="text-slate-500">
@@ -446,6 +493,162 @@ export function AIEPGPage() {
               >
                 <Check className="w-4 h-4" />
                 {applyMutation.isPending ? 'Applying...' : `Apply ${approvedIds.size} Approved Match(es)`}
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* AI Guide Description Enricher & Translator */}
+      <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-5 space-y-4 text-xs">
+        <div>
+          <h3 className="text-sm font-semibold text-white flex items-center gap-2">
+            <Languages className="w-4 h-4 text-emerald-400" />
+            AI Guide Enricher &amp; Translator
+          </h3>
+          <p className="text-slate-400 mt-0.5">
+            Automatically fills sparse or missing TV guide descriptions &amp; genre categories, and optionally translates foreign-language EPG guides into your preferred language (with 7-day Redis caching).
+          </p>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-4 gap-3 items-end">
+          <label className="flex items-center gap-2 rounded-lg border border-slate-800 bg-slate-950 px-3 py-2 text-slate-200 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={fillMissing}
+              onChange={(e) => setFillMissing(e.target.checked)}
+            />
+            Fill missing descriptions &amp; genres
+          </label>
+
+          <div>
+            <label className="block text-slate-300 mb-1">Translate Guide To (optional)</label>
+            <select
+              value={targetLanguage}
+              onChange={(e) => setTargetLanguage(e.target.value)}
+              className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-white"
+            >
+              <option value="">Keep Original Language</option>
+              <option value="English">English</option>
+              <option value="Spanish">Spanish</option>
+              <option value="French">French</option>
+              <option value="German">German</option>
+              <option value="Portuguese">Portuguese</option>
+              <option value="Italian">Italian</option>
+              <option value="Arabic">Arabic</option>
+            </select>
+          </div>
+
+          <div>
+            <label className="block text-slate-300 mb-1">Max Programmes / Run</label>
+            <select
+              value={enrichLimit}
+              onChange={(e) => setEnrichLimit(Number(e.target.value))}
+              className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-white"
+            >
+              <option value={15}>15 programmes</option>
+              <option value={30}>30 programmes</option>
+              <option value={60}>60 programmes</option>
+              <option value={100}>100 programmes</option>
+            </select>
+          </div>
+
+          <button
+            type="button"
+            disabled={!activeLayoutId || (!fillMissing && !targetLanguage) || enrichAnalyzeMutation.isPending}
+            onClick={() => {
+              setEnrichMsg(null);
+              enrichAnalyzeMutation.mutate();
+            }}
+            className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 px-4 py-2 font-semibold text-white"
+          >
+            <Languages className="w-4 h-4" />
+            {enrichAnalyzeMutation.isPending ? 'Processing Guide...' : 'Preview Enrichments (Dry Run)'}
+          </button>
+        </div>
+
+        {enrichMsg && (
+          <p className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-emerald-200">
+            {enrichMsg}
+          </p>
+        )}
+
+        {enrichResult && enrichResult.suggestions.length > 0 && (
+          <div className="space-y-3">
+            <div className="overflow-auto rounded-lg border border-slate-800 bg-slate-950">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-slate-900/80 text-[11px] uppercase text-slate-400">
+                  <tr>
+                    <th className="px-3 py-2 w-8">
+                      <input
+                        type="checkbox"
+                        checked={approvedEnrichIds.size === enrichResult.suggestions.length}
+                        onChange={(e) => {
+                          if (e.target.checked) {
+                            setApprovedEnrichIds(new Set(enrichResult.suggestions.map((s) => s.programme_id)));
+                          } else {
+                            setApprovedEnrichIds(new Set());
+                          }
+                        }}
+                      />
+                    </th>
+                    <th className="px-3 py-2">Channel &amp; Original</th>
+                    <th className="px-3 py-2">AI Enriched / Translated</th>
+                    <th className="px-3 py-2">Category</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-900">
+                  {enrichResult.suggestions.map((s) => {
+                    const checked = approvedEnrichIds.has(s.programme_id);
+                    return (
+                      <tr key={s.programme_id} className={checked ? 'bg-emerald-500/5' : 'opacity-50'}>
+                        <td className="px-3 py-2.5">
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={() => {
+                              const next = new Set(approvedEnrichIds);
+                              if (checked) next.delete(s.programme_id);
+                              else next.add(s.programme_id);
+                              setApprovedEnrichIds(next);
+                            }}
+                          />
+                        </td>
+                        <td className="px-3 py-2.5 max-w-xs">
+                          <div className="text-[10px] uppercase text-slate-500">{s.channel_name}</div>
+                          <div className="font-medium text-slate-300">{s.old_title}</div>
+                          <div className="text-[11px] text-slate-500 truncate">{s.old_description || '(no description)'}</div>
+                        </td>
+                        <td className="px-3 py-2.5 max-w-md">
+                          <div className="font-semibold text-white">
+                            {s.new_title}
+                            {s.new_sub_title ? ` — ${s.new_sub_title}` : ''}
+                          </div>
+                          <div className="text-[11px] text-emerald-300">{s.new_description}</div>
+                        </td>
+                        <td className="px-3 py-2.5">
+                          <span className="px-2 py-0.5 rounded bg-indigo-500/15 text-indigo-300 font-medium">
+                            {s.new_category || 'General'}
+                          </span>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+
+            <div className="flex justify-end">
+              <button
+                type="button"
+                disabled={approvedEnrichIds.size === 0 || enrichApplyMutation.isPending}
+                onClick={() => enrichApplyMutation.mutate()}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 px-4 py-2 font-semibold text-white"
+              >
+                <Check className="w-4 h-4" />
+                {enrichApplyMutation.isPending
+                  ? 'Applying...'
+                  : `Apply ${approvedEnrichIds.size} Guide Update(s)`}
               </button>
             </div>
           </div>

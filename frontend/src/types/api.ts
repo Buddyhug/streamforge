@@ -277,7 +277,7 @@ export interface SyncJob {
 export interface AEDProfile {
   id: string;
   name: string;
-  mode: 'regex_only' | 'sports_matcher' | 'static_block';
+  mode: 'regex_only' | 'sports_matcher' | 'static_block' | 'ai_parser';
   channel_name_regex: string | null;
   sports_league_id: string | null;
   default_duration_m: number;
@@ -352,5 +352,29 @@ export interface AISmartMapResult {
   matched: number;
   applied: number;
   suggestions: AIMatchSuggestion[];
+  duration_ms: number;
+}
+
+export interface AIEnrichSuggestion {
+  programme_id: number;
+  channel_name: string;
+  old_title: string;
+  new_title: string;
+  old_sub_title: string;
+  new_sub_title: string;
+  old_description: string;
+  new_description: string;
+  old_category: string;
+  new_category: string;
+  applied: boolean;
+}
+
+export interface AIEnrichResult {
+  dry_run: boolean;
+  provider: string;
+  scanned: number;
+  enriched: number;
+  applied: number;
+  suggestions: AIEnrichSuggestion[];
   duration_ms: number;
 }

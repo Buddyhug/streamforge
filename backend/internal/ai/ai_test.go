@@ -1,6 +1,7 @@
 package ai_test
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/json"
@@ -11,12 +12,15 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
+	"github.com/streamforge/backend/internal/aed"
 	"github.com/streamforge/backend/internal/ai"
 	"github.com/streamforge/backend/internal/config"
 	"github.com/streamforge/backend/internal/crypto"
 	"github.com/streamforge/backend/internal/db"
+	"github.com/streamforge/backend/internal/export"
 	"github.com/streamforge/backend/internal/ingest"
 	"github.com/streamforge/backend/internal/layout"
 )
@@ -234,4 +238,180 @@ http://ai-test.local/live/u/p/2.ts
 		}
 	}
 	t.Log("Verified AI Smart EPG Auto-Mapper: cryptic abbreviations matched semantically with dry-run preview and transactional apply")
+}
+
+type mockPPVAndEnrichLLM struct {
+	eventTime time.Time
+}
+
+func (m *mockPPVAndEnrichLLM) Name() string { return "mock:gemini-grounding" }
+
+func (m *mockPPVAndEnrichLLM) Generate(_ context.Context, req ai.GenerateRequest) (string, error) {
+	if strings.Contains(req.UserPrompt, "Provider channel name:") {
+		payload := map[string]any{
+			"has_event":      true,
+			"title":          "NBA: Los Angeles Lakers at Boston Celtics",
+			"league":         "NBA",
+			"team1":          "Los Angeles Lakers",
+			"team2":          "Boston Celtics",
+			"start_time_iso": m.eventTime.UTC().Format(time.RFC3339),
+			"duration_min":   150,
+			"venue":          "TD Garden",
+			"description":    "Historic NBA rivalry clash live from TD Garden in Boston.",
+			"category":       "Sports",
+		}
+		b, _ := json.Marshal(payload)
+		return string(b), nil
+	}
+
+	// Guide enrichment & translation mock
+	idx := strings.IndexByte(req.UserPrompt, '[')
+	var progs []struct {
+		ProgrammeID int64  `json:"programme_id"`
+		Title       string `json:"title"`
+	}
+	_ = json.Unmarshal([]byte(req.UserPrompt[idx:]), &progs)
+
+	out := make([]map[string]any, 0, len(progs))
+	for _, p := range progs {
+		if strings.Contains(p.Title, "El Clásico") {
+			out = append(out, map[string]any{
+				"programme_id": p.ProgrammeID,
+				"title":        "El Clásico Live",
+				"sub_title":    "Real Madrid vs Barcelona",
+				"description":  "Live coverage of Spanish football's biggest derby.",
+				"category":     "Sports",
+			})
+		}
+	}
+	b, _ := json.Marshal(map[string]any{"programmes": out})
+	return string(b), nil
+}
+
+func TestAIPPVParserAndEnricherEndToEnd(t *testing.T) {
+	dbURL := os.Getenv("TEST_DATABASE_URL")
+	if dbURL == "" {
+		t.Skip("set TEST_DATABASE_URL to run PostgreSQL AI PPV & Enricher test")
+	}
+
+	ctx := context.Background()
+	pool, err := db.Connect(ctx, dbURL)
+	if err != nil {
+		t.Fatalf("db.Connect failed: %v", err)
+	}
+	defer pool.Close()
+	if err := db.Migrate(ctx, pool); err != nil {
+		t.Fatalf("db.Migrate failed: %v", err)
+	}
+
+	key := make([]byte, 32)
+	_, _ = rand.Read(key)
+	cipher, _ := crypto.NewCipher(key)
+
+	eventTime := time.Now().UTC().Truncate(time.Hour).Add(2 * time.Hour)
+	ingestSvc := ingest.NewService(pool, cipher)
+	layoutSvc := layout.NewService(pool)
+	exportSvc := export.NewService(pool, cipher)
+	aedSvc := aed.NewService(pool, cipher, nil)
+	aiSvc := ai.NewService(pool, "redis://redis:6379/3", cipher, &config.Config{})
+	defer aiSvc.Close()
+
+	aiSvc.SetClientOverride(&mockPPVAndEnrichLLM{eventTime: eventTime})
+	aedSvc.SetAIParser(aiSvc)
+
+	// 1. Test Zero-Regex AI PPV Parser wired into AED -> XMLTV export!
+	srcID := uuid.New()
+	sEnc, _ := cipher.EncryptString("http://aippv.local/p.m3u8")
+	_, _ = pool.Exec(ctx, `INSERT INTO sources (id, name, source_type, base_url_enc, sync_interval_mins) VALUES ($1, 'AI PPV Src', 'm3u_url', $2, 0)`, srcID, sEnc)
+	defer func() { _, _ = pool.Exec(ctx, `DELETE FROM sources WHERE id = $1`, srcID) }()
+
+	suf := uuid.New().String()[:6]
+	esTag := "laliga." + suf + ".es"
+	m3u := fmt.Sprintf(`#EXTM3U
+#EXTINF:-1 group-title="ESPN+",ESPN+ 14 | 8:30PM ET - Lakers @ Celtics - NBA
+http://aippv.local/live/u/p/14.ts
+#EXTINF:-1 tvg-id="%s" group-title="LaLiga",ES | LaLiga TV HD
+http://aippv.local/live/u/p/15.ts
+`, esTag)
+	_, _ = ingestSvc.SyncM3UReader(ctx, srcID, strings.NewReader(m3u))
+
+	// Upload sparse Spanish XMLTV guide for channel 2.
+	epgID := uuid.New()
+	eEnc, _ := cipher.EncryptString("http://aippv.local/e.xml")
+	_, _ = pool.Exec(ctx, `INSERT INTO epg_sources (id, name, epg_type, url_enc, priority) VALUES ($1, 'Spanish Sparse EPG', 'xmltv_url', $2, 1)`, epgID, eEnc)
+	defer func() { _, _ = pool.Exec(ctx, `DELETE FROM epg_sources WHERE id = $1`, epgID) }()
+
+	now := time.Now().UTC().Truncate(time.Hour)
+	xmlData := fmt.Sprintf(`<?xml version="1.0"?><tv><channel id="%s"><display-name>LaLiga TV</display-name></channel><programme start="%s" stop="%s" channel="%s"><title>El Clásico en Vivo</title></programme></tv>`,
+		esTag, now.Format("20060102150405 +0000"), now.Add(2*time.Hour).Format("20060102150405 +0000"), esTag)
+	_, _ = ingestSvc.SyncXMLTVReader(ctx, epgID, strings.NewReader(xmlData))
+
+	// Create Zero-Regex ai_parser AED profile.
+	prof, err := aedSvc.CreateProfile(ctx, aed.Profile{
+		Name:             "Zero-Regex AI Sports",
+		Mode:             "ai_parser",
+		DefaultDurationM: 180,
+		Timezone:         "America/New_York",
+		TitleTemplate:    "{{title}}",
+		DescTemplate:     "{{desc}}",
+		FallbackTitle:    "No Live Event",
+		FallbackDesc:     "Standby",
+	})
+	if err != nil {
+		t.Fatalf("CreateProfile(ai_parser) failed: %v", err)
+	}
+	defer func() { _ = aedSvc.DeleteProfile(ctx, prof.ID) }()
+
+	lay, _ := layoutSvc.CreateLayout(ctx, "AI PPV & Translate Layout", nil, 1, 2)
+	defer func() { _ = layoutSvc.DeleteLayout(ctx, lay.ID) }()
+	grp, _ := layoutSvc.CreateGroup(ctx, lay.ID, "Sports", nil)
+
+	rows, _ := pool.Query(ctx, `SELECT id FROM provider_channels WHERE source_id = $1`, srcID)
+	var pcIDs []uuid.UUID
+	for rows.Next() {
+		var id uuid.UUID
+		_ = rows.Scan(&id)
+		pcIDs = append(pcIDs, id)
+	}
+	rows.Close()
+	_, _ = layoutSvc.BulkAddChannels(ctx, lay.ID, grp.ID, pcIDs)
+
+	chans, _ := layoutSvc.ListChannels(ctx, lay.ID, &grp.ID, "", nil)
+	for _, ch := range chans {
+		if strings.Contains(ch.CustomName, "Lakers") {
+			if err := layoutSvc.UpdateChannel(ctx, lay.ID, ch.ID, layout.ChannelUpdate{AEDProfileID: &prof.ID}); err != nil {
+				t.Fatalf("assigning ai_parser profile failed: %v", err)
+			}
+		}
+	}
+
+	aedStats, err := aedSvc.SyncLayoutAEDs(ctx, lay.ID)
+	if err != nil || aedStats.ChannelsProcessed != 1 {
+		t.Fatalf("SyncLayoutAEDs(ai_parser) failed: stats=%+v err=%v", aedStats, err)
+	}
+
+	// 2. Test AI Guide Enricher & Translator (dry-run + commit)!
+	enrichRes, err := aiSvc.EnrichLayoutGuide(ctx, lay.ID, ai.EnrichRequest{
+		DryRun:                  false,
+		FillMissingDescriptions: true,
+		TargetLanguage:          "English",
+		Limit:                   20,
+	})
+	if err != nil || enrichRes.Applied < 1 {
+		t.Fatalf("EnrichLayoutGuide failed: res=%+v err=%v", enrichRes, err)
+	}
+
+	// 3. Export trimmed XMLTV and verify BOTH the AI-parsed NBA event AND the translated/enriched El Clásico appear!
+	var xmlBuf bytes.Buffer
+	if _, _, err := exportSvc.StreamLayoutXMLTV(ctx, lay.ID, &xmlBuf, false); err != nil {
+		t.Fatalf("StreamLayoutXMLTV failed: %v", err)
+	}
+	xmlOut := xmlBuf.String()
+	if !strings.Contains(xmlOut, "Los Angeles Lakers at Boston Celtics") || !strings.Contains(xmlOut, "TD Garden") {
+		t.Fatalf("trimmed XMLTV missing AI-parsed PPV event:\n%s", xmlOut)
+	}
+	if !strings.Contains(xmlOut, "El Clásico Live") || !strings.Contains(xmlOut, "Spanish football") {
+		t.Fatalf("trimmed XMLTV missing AI-translated & enriched programme:\n%s", xmlOut)
+	}
+	t.Log("Verified AI EPG #2 (Zero-Regex AI PPV Parser) and #3 (AI Guide Enricher & Translator) end-to-end into trimmed XMLTV")
 }

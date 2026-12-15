@@ -2,6 +2,7 @@ import type {
   AEDProfile,
   AEDSyncStats,
   AEDTestResult,
+  AIEnrichResult,
   AISettings,
   AISmartMapResult,
   AutoMapStats,
@@ -474,5 +475,32 @@ export const api = {
     request<{ applied: number }>(`/api/v1/layouts/${layoutId}/epg/ai-map/apply`, {
       method: 'POST',
       body: JSON.stringify({ matches, lock_mappings: lockMappings }),
+    }),
+  aiEnrichEPG: (
+    layoutId: string,
+    payload: {
+      dry_run: boolean;
+      fill_missing_descriptions: boolean;
+      target_language: string;
+      limit: number;
+    },
+  ) =>
+    request<AIEnrichResult>(`/api/v1/layouts/${layoutId}/epg/ai-enrich`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  applyAIEnrichEPG: (
+    layoutId: string,
+    updates: Array<{
+      programme_id: number;
+      new_title: string;
+      new_sub_title: string;
+      new_description: string;
+      new_category: string;
+    }>,
+  ) =>
+    request<{ applied: number }>(`/api/v1/layouts/${layoutId}/epg/ai-enrich/apply`, {
+      method: 'POST',
+      body: JSON.stringify({ updates }),
     }),
 };

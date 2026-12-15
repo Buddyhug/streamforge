@@ -33,8 +33,8 @@ export function AEDPage() {
   const buildProfilePayload = (): Omit<AEDProfile, 'id' | 'created_at'> => ({
     name,
     mode,
-    channel_name_regex: regex.trim() || null,
-    sports_league_id: mode === 'sports_matcher' ? leagueId.trim() || null : null,
+    channel_name_regex: mode === 'regex_only' || mode === 'sports_matcher' ? regex.trim() || null : null,
+    sports_league_id: mode === 'sports_matcher' || mode === 'ai_parser' ? leagueId.trim() || null : null,
     default_duration_m: durationM,
     timezone,
     title_template: titleTmpl,
@@ -118,11 +118,12 @@ export function AEDPage() {
                 <option value="regex_only">Mode A: Regex Channel Parser</option>
                 <option value="sports_matcher">Mode B: Sports / League Schedule Matcher</option>
                 <option value="static_block">Mode C: Static 3-Hour Filler Blocks</option>
+                <option value="ai_parser">Mode D: Zero-Regex AI PPV &amp; Sports Parser (Gemini / Ollama)</option>
               </select>
             </div>
           </div>
 
-          {mode !== 'static_block' && (
+          {mode !== 'static_block' && mode !== 'ai_parser' && (
             <div>
               <label className="block text-slate-300 mb-1">
                 Channel Name Regex (Named Groups: (?P&lt;league&gt;), (?P&lt;title&gt;), (?P&lt;team1&gt;), (?P&lt;team2&gt;), (?P&lt;date&gt;), (?P&lt;time&gt;))
@@ -136,10 +137,16 @@ export function AEDPage() {
             </div>
           )}
 
+          {mode === 'ai_parser' && (
+            <div className="rounded-lg border border-indigo-500/30 bg-indigo-500/10 px-3 py-2 text-indigo-200">
+              Zero-Regex AI mode parses any messy live sports/PPV channel name automatically using your configured provider in <strong>AI EPG Studio</strong> (and uses Gemini Google Search Grounding for exact start times &amp; venues when enabled).
+            </div>
+          )}
+
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            {mode === 'sports_matcher' && (
+            {(mode === 'sports_matcher' || mode === 'ai_parser') && (
               <div>
-                <label className="block text-slate-300 mb-1">Sports League</label>
+                <label className="block text-slate-300 mb-1">Sports League Hint (optional)</label>
                 <input
                   type="text"
                   value={leagueId}

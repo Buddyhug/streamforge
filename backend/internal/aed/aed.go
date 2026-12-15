@@ -60,11 +60,31 @@ type SyncStats struct {
 	SportsMatched      int `json:"sports_matched"`
 }
 
-// Service manages AED profiles, regex + sports event generation, and synthetic EPG persistence.
+// ParsedAIEvent holds structured broadcast metadata parsed from a messy channel name by an AI provider.
+type ParsedAIEvent struct {
+	HasEvent    bool      `json:"has_event"`
+	Title       string    `json:"title"`
+	League      string    `json:"league"`
+	Team1       string    `json:"team1"`
+	Team2       string    `json:"team2"`
+	StartTime   time.Time `json:"start_time"`
+	DurationMin int       `json:"duration_min"`
+	Venue       string    `json:"venue"`
+	Description string    `json:"description"`
+	Category    string    `json:"category"`
+}
+
+// AIEventParser is a pluggable LLM event parser used by AED mode "ai_parser".
+type AIEventParser interface {
+	ParseLiveEvent(ctx context.Context, rawChannelName, defaultTimezone, leagueHint string, now time.Time) (*ParsedAIEvent, error)
+}
+
+// Service manages AED profiles, regex + sports + AI event generation, and synthetic EPG persistence.
 type Service struct {
 	pool           *pgxpool.Pool
 	cipher         *crypto.Cipher
 	sportsProvider SportsDataProvider
+	aiParser       AIEventParser
 }
 
 // NewService constructs an AED Service.
@@ -79,6 +99,11 @@ func NewService(pool *pgxpool.Pool, cipher *crypto.Cipher, sportsProvider Sports
 // SetSportsProvider swaps the pluggable SportsDataProvider (useful in tests).
 func (s *Service) SetSportsProvider(p SportsDataProvider) {
 	s.sportsProvider = p
+}
+
+// SetAIParser wires an AIEventParser for zero-regex "ai_parser" AED profiles.
+func (s *Service) SetAIParser(p AIEventParser) {
+	s.aiParser = p
 }
 
 func (s *Service) ListProfiles(ctx context.Context) ([]Profile, error) {
@@ -113,8 +138,8 @@ func (s *Service) CreateProfile(ctx context.Context, p Profile) (*Profile, error
 	if strings.TrimSpace(p.Name) == "" {
 		return nil, fmt.Errorf("name is required")
 	}
-	if p.Mode != "regex_only" && p.Mode != "sports_matcher" && p.Mode != "static_block" {
-		return nil, fmt.Errorf("mode must be regex_only, sports_matcher, or static_block")
+	if p.Mode != "regex_only" && p.Mode != "sports_matcher" && p.Mode != "static_block" && p.Mode != "ai_parser" {
+		return nil, fmt.Errorf("mode must be regex_only, sports_matcher, static_block, or ai_parser")
 	}
 	if p.ChannelNameRegex != nil && strings.TrimSpace(*p.ChannelNameRegex) != "" {
 		if _, err := regexp.Compile(*p.ChannelNameRegex); err != nil {
@@ -225,6 +250,47 @@ func (s *Service) EvaluateChannel(
 	var eventCat = "Live Event"
 	hasEvent := false
 
+	// Mode D: Zero-Regex AI PPV & Live Sports Parser (Gemini / OpenAI / Ollama)
+	if p.Mode == "ai_parser" {
+		if s.aiParser == nil {
+			return nil, fmt.Errorf("AI parser is not configured")
+		}
+		leagueHint := ""
+		if p.SportsLeagueID != nil {
+			leagueHint = strings.TrimSpace(*p.SportsLeagueID)
+		}
+		aiEv, err := s.aiParser.ParseLiveEvent(ctx, rawChannelName, p.Timezone, leagueHint, now)
+		if err != nil {
+			return nil, fmt.Errorf("AI PPV parser failed: %w", err)
+		}
+		if aiEv != nil && aiEv.HasEvent {
+			captures["title"] = aiEv.Title
+			captures["league"] = aiEv.League
+			captures["team1"] = aiEv.Team1
+			captures["team2"] = aiEv.Team2
+			captures["venue"] = aiEv.Venue
+			captures["desc"] = aiEv.Description
+
+			dur := aiEv.DurationMin
+			if dur <= 0 {
+				dur = p.DefaultDurationM
+			}
+			if dur <= 0 {
+				dur = 180
+			}
+			eventStart = aiEv.StartTime.UTC()
+			eventStop = eventStart.Add(time.Duration(dur) * time.Minute)
+			eventTitle = renderAEDTemplate(p.TitleTemplate, captures, aiEv.Title)
+			eventDesc = renderAEDTemplate(p.DescTemplate, captures, aiEv.Description)
+			if aiEv.Category != "" {
+				eventCat = aiEv.Category
+			} else if aiEv.League != "" {
+				eventCat = aiEv.League
+			}
+			hasEvent = true
+		}
+	}
+
 	// Mode B: Sports / League Schedule Matcher
 	if p.Mode == "sports_matcher" && s.sportsProvider != nil {
 		league := ""
@@ -276,7 +342,7 @@ func (s *Service) EvaluateChannel(
 	}
 
 	// Mode A (or fallback from Mode B when sports API had no match): Regex event time parser
-	if !hasEvent && p.Mode != "static_block" && len(captures) > 0 {
+	if !hasEvent && p.Mode != "static_block" && p.Mode != "ai_parser" && len(captures) > 0 {
 		if captures["title"] == "" && captures["team1"] != "" && captures["team2"] != "" {
 			if captures["league"] != "" {
 				captures["title"] = fmt.Sprintf("%s: %s vs %s", captures["league"], captures["team1"], captures["team2"])

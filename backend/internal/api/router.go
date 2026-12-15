@@ -147,12 +147,14 @@ func (s *Server) Router() http.Handler {
 			r.Delete("/aed/profiles/{id}", s.handleDeleteAEDProfile)
 			r.Post("/aed/test", s.handleTestAED)
 
-			// AI EPG Settings & Smart Auto-Mapper
+			// AI EPG Settings, Smart Auto-Mapper & Guide Enricher/Translator
 			r.Get("/ai/settings", s.handleGetAISettings)
 			r.Put("/ai/settings", s.handleUpdateAISettings)
 			r.Post("/ai/test", s.handleTestAIConnection)
 			r.Post("/layouts/{id}/epg/ai-map", s.handleAISmartMapEPG)
 			r.Post("/layouts/{id}/epg/ai-map/apply", s.handleApplyAIMapEPG)
+			r.Post("/layouts/{id}/epg/ai-enrich", s.handleAIEnrichEPG)
+			r.Post("/layouts/{id}/epg/ai-enrich/apply", s.handleApplyAIEnrichEPG)
 
 			// Custom Layouts, Groups, Channels, Auto-Sync, Bulk Edit, Clone, Backup/Restore & Exports
 			r.Get("/layouts", s.handleListLayouts)

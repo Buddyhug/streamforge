@@ -85,3 +85,37 @@ func (s *Server) handleApplyAIMapEPG(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"applied": applied})
 }
+
+func (s *Server) handleAIEnrichEPG(w http.ResponseWriter, r *http.Request) {
+	layoutID, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_id", "invalid layout id")
+		return
+	}
+	var req ai.EnrichRequest
+	if err := decodeJSON(r, &req); err != nil {
+		req = ai.EnrichRequest{DryRun: true, FillMissingDescriptions: true, Limit: 30}
+	}
+	res, err := s.aiSvc.EnrichLayoutGuide(r.Context(), layoutID, req)
+	if err != nil {
+		writeError(w, http.StatusBadGateway, "ai_enrich_failed", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+func (s *Server) handleApplyAIEnrichEPG(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Updates []ai.ApprovedEnrichment `json:"updates"`
+	}
+	if err := decodeJSON(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, "bad_request", "invalid JSON payload")
+		return
+	}
+	applied, err := s.aiSvc.ApplyEnrichments(r.Context(), req.Updates)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "db_error", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"applied": applied})
+}
