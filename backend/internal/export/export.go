@@ -202,14 +202,17 @@ func escapeM3UAttr(s string) string {
 // entries referenced by visible channels in the layout, within the configured day window.
 func (s *Service) StreamLayoutXMLTV(ctx context.Context, layoutID uuid.UUID, w io.Writer, useGzip bool) (int, int, error) {
 	var (
-		daysPast   int
-		daysFuture int
-		fmtRaw     []byte
+		daysPast       int
+		daysFuture     int
+		fmtRaw         []byte
+		fillGaps       bool
+		gapFillerTitle string
 	)
 	err := s.pool.QueryRow(ctx, `
-		SELECT epg_days_past, epg_days_future, epg_format_config
+		SELECT epg_days_past, epg_days_future, epg_format_config,
+		       COALESCE(fill_epg_gaps, FALSE), COALESCE(NULLIF(gap_filler_title, ''), 'Programming Info Unavailable')
 		FROM layouts WHERE id = $1
-	`, layoutID).Scan(&daysPast, &daysFuture, &fmtRaw)
+	`, layoutID).Scan(&daysPast, &daysFuture, &fmtRaw, &fillGaps, &gapFillerTitle)
 	if err != nil {
 		return 0, 0, fmt.Errorf("loading layout %s: %w", layoutID, err)
 	}
@@ -220,18 +223,20 @@ func (s *Service) StreamLayoutXMLTV(ctx context.Context, layoutID uuid.UUID, w i
 		fmtCfg.TitleTemplate = "{{title}}"
 	}
 
-	// Collect distinct EPG channels used by visible channels in visible groups.
+	// Collect distinct EPG channels used by visible channels in visible groups (including optional fallback EPG).
 	type mappedEPGChannel struct {
-		EPGChannelID uuid.UUID
-		XMLTVID      string
-		DisplayName  string
-		IconURL      string
-		OffsetMin    int
+		EPGChannelID         uuid.UUID
+		FallbackEPGChannelID *uuid.UUID
+		XMLTVID              string
+		DisplayName          string
+		IconURL              string
+		OffsetMin            int
 	}
 
 	chRows, err := s.pool.Query(ctx, `
 		SELECT DISTINCT ON (ec.xmltv_id)
 			ec.id,
+			lc.fallback_epg_channel_id,
 			ec.xmltv_id,
 			lc.custom_name,
 			COALESCE(NULLIF(lc.custom_logo_url, ''), pc.tvg_logo, ec.icon_url, ''),
@@ -251,24 +256,28 @@ func (s *Service) StreamLayoutXMLTV(ctx context.Context, layoutID uuid.UUID, w i
 	}
 
 	epgChannels := make([]mappedEPGChannel, 0)
-	epgIDs := make([]uuid.UUID, 0)
-	offsetByID := make(map[uuid.UUID]int)
-	xmltvIDByID := make(map[uuid.UUID]string)
+	queryIDSet := make(map[uuid.UUID]struct{})
 
 	for chRows.Next() {
 		var m mappedEPGChannel
-		if err := chRows.Scan(&m.EPGChannelID, &m.XMLTVID, &m.DisplayName, &m.IconURL, &m.OffsetMin); err != nil {
+		if err := chRows.Scan(&m.EPGChannelID, &m.FallbackEPGChannelID, &m.XMLTVID, &m.DisplayName, &m.IconURL, &m.OffsetMin); err != nil {
 			chRows.Close()
 			return 0, 0, err
 		}
 		epgChannels = append(epgChannels, m)
-		epgIDs = append(epgIDs, m.EPGChannelID)
-		offsetByID[m.EPGChannelID] = m.OffsetMin
-		xmltvIDByID[m.EPGChannelID] = m.XMLTVID
+		queryIDSet[m.EPGChannelID] = struct{}{}
+		if m.FallbackEPGChannelID != nil {
+			queryIDSet[*m.FallbackEPGChannelID] = struct{}{}
+		}
 	}
 	chRows.Close()
 	if err := chRows.Err(); err != nil {
 		return 0, 0, err
+	}
+
+	epgIDs := make([]uuid.UUID, 0, len(queryIDSet))
+	for id := range queryIDSet {
+		epgIDs = append(epgIDs, id)
 	}
 
 	var targetWriter io.Writer = w
@@ -315,8 +324,8 @@ func (s *Service) StreamLayoutXMLTV(ctx context.Context, layoutID uuid.UUID, w i
 		if err != nil {
 			return len(epgChannels), 0, fmt.Errorf("querying trimmed epg programmes: %w", err)
 		}
-		defer pRows.Close()
 
+		progsByChan := make(map[uuid.UUID][]XMLTVProgrammeRow, len(epgIDs))
 		for pRows.Next() {
 			var (
 				chUUID uuid.UUID
@@ -327,21 +336,46 @@ func (s *Service) StreamLayoutXMLTV(ctx context.Context, layoutID uuid.UUID, w i
 				&p.SubTitle, &p.Description, &p.Category, &p.EpisodeNum,
 				&p.IconURL, &p.Rating, &p.IsLive, &p.IsNew,
 			); err != nil {
+				pRows.Close()
 				return len(epgChannels), progCount, err
 			}
-			p.ChannelXMLTVID = xmltvIDByID[chUUID]
-			if offset := offsetByID[chUUID]; offset != 0 {
-				delta := time.Duration(offset) * time.Minute
-				p.StartTime = p.StartTime.Add(delta)
-				p.StopTime = p.StopTime.Add(delta)
-			}
-			if err := WriteXMLTVProgramme(bw, p, fmtCfg); err != nil {
-				return len(epgChannels), progCount, err
-			}
-			progCount++
+			progsByChan[chUUID] = append(progsByChan[chUUID], p)
 		}
+		pRows.Close()
 		if err := pRows.Err(); err != nil {
 			return len(epgChannels), progCount, err
+		}
+
+		for _, ch := range epgChannels {
+			delta := time.Duration(ch.OffsetMin) * time.Minute
+			shift := func(list []XMLTVProgrammeRow) []XMLTVProgrammeRow {
+				if len(list) == 0 {
+					return nil
+				}
+				out := make([]XMLTVProgrammeRow, len(list))
+				for i, p := range list {
+					p.ChannelXMLTVID = ch.XMLTVID
+					if delta != 0 {
+						p.StartTime = p.StartTime.Add(delta)
+						p.StopTime = p.StopTime.Add(delta)
+					}
+					out[i] = p
+				}
+				return out
+			}
+			primary := shift(progsByChan[ch.EPGChannelID])
+			var fallback []XMLTVProgrammeRow
+			if ch.FallbackEPGChannelID != nil {
+				fallback = shift(progsByChan[*ch.FallbackEPGChannelID])
+			}
+
+			merged := MergeFallbackAndFillGaps(primary, fallback, ch.XMLTVID, winStart, winStop, fillGaps, gapFillerTitle)
+			for _, p := range merged {
+				if err := WriteXMLTVProgramme(bw, p, fmtCfg); err != nil {
+					return len(epgChannels), progCount, err
+				}
+				progCount++
+			}
 		}
 	}
 
@@ -493,4 +527,79 @@ func xmlEscape(s string) string {
 	var b strings.Builder
 	_ = xml.EscapeText(&b, []byte(s))
 	return b.String()
+}
+
+// MergeFallbackAndFillGaps merges non-overlapping programmes from a secondary fallback EPG into
+// the primary schedule and optionally fills remaining uncovered gaps (>= 15m) with 2-hour filler blocks.
+func MergeFallbackAndFillGaps(
+	primary []XMLTVProgrammeRow,
+	fallback []XMLTVProgrammeRow,
+	channelXMLTVID string,
+	winStart, winStop time.Time,
+	fillGaps bool,
+	fillerTitle string,
+) []XMLTVProgrammeRow {
+	merged := make([]XMLTVProgrammeRow, 0, len(primary)+len(fallback))
+	merged = append(merged, primary...)
+
+	for _, fb := range fallback {
+		overlaps := false
+		for _, pr := range primary {
+			if fb.StartTime.Before(pr.StopTime) && fb.StopTime.After(pr.StartTime) {
+				overlaps = true
+				break
+			}
+		}
+		if !overlaps {
+			merged = append(merged, fb)
+		}
+	}
+
+	sort.Slice(merged, func(i, j int) bool {
+		return merged[i].StartTime.Before(merged[j].StartTime)
+	})
+
+	if !fillGaps || !winStop.After(winStart) {
+		return merged
+	}
+	if strings.TrimSpace(fillerTitle) == "" {
+		fillerTitle = "Programming Info Unavailable"
+	}
+
+	const minGap = 15 * time.Minute
+	const chunk = 2 * time.Hour
+
+	emitGap := func(out *[]XMLTVProgrammeRow, from, to time.Time) {
+		for cur := from; to.Sub(cur) >= minGap; {
+			next := cur.Add(chunk)
+			if next.After(to) {
+				next = to
+			}
+			*out = append(*out, XMLTVProgrammeRow{
+				ChannelXMLTVID: channelXMLTVID,
+				StartTime:      cur,
+				StopTime:       next,
+				Title:          fillerTitle,
+				Description:    "Automatic gap filler generated by StreamForge.",
+				Category:       "Filler",
+			})
+			cur = next
+		}
+	}
+
+	withGaps := make([]XMLTVProgrammeRow, 0, len(merged)+8)
+	cursor := winStart.Truncate(30 * time.Minute)
+	for _, p := range merged {
+		if p.StartTime.After(cursor) {
+			emitGap(&withGaps, cursor, p.StartTime)
+		}
+		withGaps = append(withGaps, p)
+		if p.StopTime.After(cursor) {
+			cursor = p.StopTime
+		}
+	}
+	if winStop.After(cursor) {
+		emitGap(&withGaps, cursor, winStop)
+	}
+	return withGaps
 }

@@ -1,13 +1,15 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery } from '@tanstack/react-query';
 import {
   ChevronLeft,
   ChevronRight,
   Clock,
   History,
+  Image as ImageIcon,
   Info,
   Play,
   RefreshCw,
+  Search,
   Sparkles,
   Tv,
   X,
@@ -15,13 +17,56 @@ import {
 import { api } from '../api/client';
 import type { GuideChannel, GuideProgramme } from '../types/api';
 import { ChannelPlayerModal } from '../components/player/ChannelPlayerModal';
+import { TimeShiftAlignModal } from '../components/epg/TimeShiftAlignModal';
 
 const PIXELS_PER_MINUTE = 4.2; // 1 hour = 252px, comfortable TiviMate-like density
-const CHANNEL_COL_WIDTH = 220;
+const CHANNEL_COL_WIDTH = 236;
 
 function formatClock(iso: string): string {
   const d = new Date(iso);
   return d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+}
+
+function genreBlockClasses(prog: GuideProgramme, isAiringNow: boolean, isSelected: boolean): string {
+  if (isSelected) {
+    return 'border-indigo-400 bg-indigo-600/35 ring-1 ring-indigo-400';
+  }
+  if (prog.is_gap_filler) {
+    return 'border-dashed border-slate-800 bg-slate-900/40 text-slate-400';
+  }
+  if (prog.is_aed_generated) {
+    return 'border-amber-500/40 bg-amber-950/35 hover:bg-amber-950/55';
+  }
+  const cat = (prog.category ?? '').toLowerCase();
+  if (cat.includes('sport') || cat.includes('football') || cat.includes('basketball') || cat.includes('mma')) {
+    return isAiringNow
+      ? 'border-emerald-400/60 bg-emerald-950/75 hover:bg-emerald-900/65'
+      : 'border-emerald-500/30 bg-emerald-950/35 hover:bg-emerald-950/55';
+  }
+  if (cat.includes('movie') || cat.includes('film') || cat.includes('cinema')) {
+    return isAiringNow
+      ? 'border-purple-400/60 bg-purple-950/75 hover:bg-purple-900/65'
+      : 'border-purple-500/30 bg-purple-950/35 hover:bg-purple-950/55';
+  }
+  if (cat.includes('news') || cat.includes('business')) {
+    return isAiringNow
+      ? 'border-sky-400/60 bg-sky-950/75 hover:bg-sky-900/65'
+      : 'border-sky-500/30 bg-sky-950/35 hover:bg-sky-950/55';
+  }
+  if (cat.includes('kid') || cat.includes('anim') || cat.includes('family')) {
+    return isAiringNow
+      ? 'border-amber-400/60 bg-amber-950/65 hover:bg-amber-900/55'
+      : 'border-amber-500/30 bg-amber-950/30 hover:bg-amber-950/45';
+  }
+  if (cat.includes('doc') || cat.includes('science') || cat.includes('nature')) {
+    return isAiringNow
+      ? 'border-teal-400/60 bg-teal-950/75 hover:bg-teal-900/65'
+      : 'border-teal-500/30 bg-teal-950/35 hover:bg-teal-950/55';
+  }
+  if (isAiringNow) {
+    return 'border-indigo-500/50 bg-indigo-950/70 hover:bg-indigo-900/60';
+  }
+  return 'border-slate-800 bg-slate-900/90 hover:border-slate-700 hover:bg-slate-800/80';
 }
 
 function healthDotClass(status?: string): string {
@@ -51,6 +96,11 @@ export function GuidePage() {
     channel: GuideChannel;
     catchup?: { startTime: string; durationMin: number; programmeTitle: string };
   } | null>(null);
+  const [alignChannel, setAlignChannel] = useState<GuideChannel | null>(null);
+  const [showGlobalSearch, setShowGlobalSearch] = useState(false);
+  const [globalQuery, setGlobalQuery] = useState('');
+  const [globalLiveOnly, setGlobalLiveOnly] = useState(false);
+  const [posterNotice, setPosterNotice] = useState<string | null>(null);
   const [nowTick, setNowTick] = useState<number>(() => Date.now());
   const scrollRef = useRef<HTMLDivElement | null>(null);
 
@@ -79,6 +129,27 @@ export function GuidePage() {
   });
 
   const guide = guideQuery.data;
+
+  const globalSearchQuery = useQuery({
+    queryKey: ['guide-global-search', activeLayoutId, globalQuery, globalLiveOnly],
+    queryFn: () =>
+      api.searchLayoutGuide(activeLayoutId, {
+        q: globalQuery || undefined,
+        liveOnly: globalLiveOnly,
+      }),
+    enabled: Boolean(activeLayoutId) && showGlobalSearch,
+  });
+
+  const enrichPostersMutation = useMutation({
+    mutationFn: () => api.enrichLayoutPosters(activeLayoutId, 15),
+    onSuccess: (res) => {
+      setPosterNotice(
+        `TVMaze Poster Enricher: matched ${res.titles_matched} show(s) and updated ${res.programmes_updated} programme(s) with artwork & summaries.`,
+      );
+      void guideQuery.refetch();
+    },
+    onError: (err) => setPosterNotice(err instanceof Error ? err.message : 'Poster enrichment failed'),
+  });
 
   const filteredChannels = useMemo(() => {
     const list = guide?.channels ?? [];
@@ -224,6 +295,31 @@ export function GuidePage() {
 
           <button
             type="button"
+            onClick={() => setShowGlobalSearch((v) => !v)}
+            className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition ${
+              showGlobalSearch
+                ? 'border-indigo-400 bg-indigo-600 text-white'
+                : 'border-indigo-500/40 bg-indigo-600/15 hover:bg-indigo-600/25 text-indigo-200'
+            }`}
+            title="Search across every channel's schedule (What's On)"
+          >
+            <Search className="w-3.5 h-3.5" />
+            What&apos;s On
+          </button>
+
+          <button
+            type="button"
+            onClick={() => enrichPostersMutation.mutate()}
+            disabled={!activeLayoutId || enrichPostersMutation.isPending}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-purple-500/40 bg-purple-600/15 hover:bg-purple-600/25 disabled:opacity-40 px-2.5 py-1.5 text-xs font-medium text-purple-200"
+            title="Fetch free show posters & descriptions from TVMaze"
+          >
+            <ImageIcon className="w-3.5 h-3.5" />
+            {enrichPostersMutation.isPending ? 'Enriching...' : 'Posters'}
+          </button>
+
+          <button
+            type="button"
             onClick={() => guideQuery.refetch()}
             className="inline-flex items-center gap-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 px-2.5 py-1.5 text-xs text-slate-200"
             title="Refresh guide"
@@ -233,23 +329,131 @@ export function GuidePage() {
         </div>
       </div>
 
-      {/* Format Status Strip */}
+      {posterNotice && (
+        <div className="flex items-center justify-between rounded-lg border border-purple-500/30 bg-purple-500/10 px-3.5 py-2 text-xs text-purple-200">
+          <span>{posterNotice}</span>
+          <button type="button" onClick={() => setPosterNotice(null)} className="text-purple-300 hover:text-white">
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
+
+      {/* Global "What's On" Cross-Channel EPG Search Panel */}
+      {showGlobalSearch && activeLayoutId && (
+        <div className="rounded-xl border border-indigo-500/30 bg-slate-900/90 p-4 space-y-3 shadow-lg">
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="relative flex-1 min-w-[220px]">
+              <Search className="w-3.5 h-3.5 text-slate-500 absolute left-3 top-2.5" />
+              <input
+                type="text"
+                autoFocus
+                value={globalQuery}
+                onChange={(e) => setGlobalQuery(e.target.value)}
+                placeholder="Search shows, teams, movies, or news across all channels (e.g. NFL, UFC, News)..."
+                className="w-full rounded-lg border border-slate-700 bg-slate-950 pl-8 pr-3 py-1.5 text-xs text-white focus:border-indigo-500 focus:outline-none"
+              />
+            </div>
+            <label className="inline-flex items-center gap-1.5 rounded-lg border border-slate-800 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-300 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={globalLiveOnly}
+                onChange={(e) => setGlobalLiveOnly(e.target.checked)}
+              />
+              Live Only
+            </label>
+            <button
+              type="button"
+              onClick={() => setShowGlobalSearch(false)}
+              className="p-1.5 text-slate-400 hover:text-white"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2 max-h-64 overflow-y-auto pr-1">
+            {(globalSearchQuery.data?.results ?? []).length === 0 ? (
+              <div className="col-span-full py-6 text-center text-xs text-slate-500">
+                {globalSearchQuery.isLoading ? 'Searching entire 72-hour guide...' : 'No matching shows found.'}
+              </div>
+            ) : (
+              (globalSearchQuery.data?.results ?? []).map((hit) => {
+                const matchedChan = guide?.channels.find((c) => c.id === hit.layout_channel_id);
+                return (
+                  <div
+                    key={`${hit.programme_id}-${hit.layout_channel_id}`}
+                    className="rounded-lg border border-slate-800 bg-slate-950/80 p-2.5 flex items-center gap-2.5 text-xs"
+                  >
+                    {hit.icon_url ? (
+                      <img
+                        src={hit.icon_url}
+                        alt=""
+                        className="h-12 w-9 rounded object-cover shrink-0 border border-slate-800"
+                      />
+                    ) : hit.channel_logo ? (
+                      <img
+                        src={hit.channel_logo}
+                        alt=""
+                        className="h-9 w-9 rounded object-contain shrink-0 bg-slate-900 p-1 border border-slate-800"
+                      />
+                    ) : null}
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-1.5">
+                        {hit.on_now && (
+                          <span className="rounded bg-rose-500/25 px-1 py-0.2 text-[9px] font-bold text-rose-300">
+                            ON NOW
+                          </span>
+                        )}
+                        <span className="font-semibold text-white truncate">{hit.title}</span>
+                      </div>
+                      <div className="text-[11px] text-indigo-300 truncate">
+                        {hit.channel_number != null ? `#${hit.channel_number} ` : ''}
+                        {hit.channel_name}
+                      </div>
+                      <div className="text-[10px] font-mono text-slate-400">
+                        {formatClock(hit.start_time)} – {formatClock(hit.stop_time)}
+                        {hit.category ? ` • ${hit.category}` : ''}
+                      </div>
+                    </div>
+                    {matchedChan && (
+                      <button
+                        type="button"
+                        onClick={() => setPlayingChannel({ channel: matchedChan })}
+                        className="p-1.5 rounded-lg bg-indigo-600/20 hover:bg-indigo-600 text-indigo-300 hover:text-white shrink-0"
+                        title={`Watch ${hit.channel_name}`}
+                      >
+                        <Play className="w-3.5 h-3.5 fill-current" />
+                      </button>
+                    )}
+                  </div>
+                );
+              })
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Format Status & Genre Color Legend Strip */}
       {guide && (
-        <div className="flex flex-wrap items-center gap-3 rounded-lg border border-slate-800 bg-slate-900/60 px-3.5 py-2 text-[11px] text-slate-400">
-          <span>
-            Showing <strong className="text-white">{filteredChannels.length}</strong> visible channels
-          </span>
-          <span className="text-slate-700">|</span>
-          <span>
-            Two-Line Titles:{' '}
-            <strong className={guide.epg_format_config.two_line_title ? 'text-emerald-400' : 'text-slate-300'}>
-              {guide.epg_format_config.two_line_title ? 'Enabled' : 'Disabled'}
-            </strong>
-          </span>
-          <span className="text-slate-700">|</span>
-          <span>
-            Click any <strong className="text-indigo-300">Play</strong> button to preview live video, or click a programme block to inspect details.
-          </span>
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-800 bg-slate-900/60 px-3.5 py-2 text-[11px] text-slate-400">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <span>
+              <strong className="text-white">{filteredChannels.length}</strong> channels
+            </span>
+            <span className="text-slate-700">|</span>
+            <span>
+              Two-Line:{' '}
+              <strong className={guide.epg_format_config.two_line_title ? 'text-emerald-400' : 'text-slate-300'}>
+                {guide.epg_format_config.two_line_title ? 'On' : 'Off'}
+              </strong>
+            </span>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 text-[10px]">
+            <span className="inline-flex items-center gap-1"><span className="h-2 w-2 rounded-full bg-emerald-400" />Sports</span>
+            <span className="inline-flex items-center gap-1"><span className="h-2 w-2 rounded-full bg-purple-400" />Movies</span>
+            <span className="inline-flex items-center gap-1"><span className="h-2 w-2 rounded-full bg-sky-400" />News</span>
+            <span className="inline-flex items-center gap-1"><span className="h-2 w-2 rounded-full bg-amber-400" />Kids / AED</span>
+            <span className="inline-flex items-center gap-1"><span className="h-2 w-2 rounded-full bg-teal-400" />Docs</span>
+          </div>
         </div>
       )}
 
@@ -334,6 +538,15 @@ export function GuidePage() {
                         <Play className="w-3.5 h-3.5 fill-current" />
                       </button>
 
+                      <button
+                        type="button"
+                        onClick={() => setAlignChannel(ch)}
+                        className="h-7 w-6 shrink-0 rounded-lg border border-slate-800 bg-slate-900 hover:border-amber-500 hover:bg-amber-600/15 flex items-center justify-center text-slate-400 hover:text-amber-300 transition"
+                        title="Live Time-Shift Alignment (sync video & EPG clock)"
+                      >
+                        <Clock className="w-3 h-3" />
+                      </button>
+
                       {ch.logo_url ? (
                         <img
                           src={ch.logo_url}
@@ -411,15 +624,7 @@ export function GuidePage() {
                               type="button"
                               onClick={() => setInspected({ channel: ch, programme: prog })}
                               style={{ left: `${leftPx + 1}px`, width: `${widthPx}px` }}
-                              className={`absolute top-1 bottom-1 rounded-md border px-2 py-1 text-left overflow-hidden transition flex flex-col justify-center ${
-                                isSelected
-                                  ? 'border-indigo-400 bg-indigo-600/35 ring-1 ring-indigo-400'
-                                  : isAiringNow
-                                    ? 'border-indigo-500/50 bg-indigo-950/70 hover:bg-indigo-900/60'
-                                    : prog.is_aed_generated
-                                      ? 'border-amber-500/35 bg-amber-950/30 hover:bg-amber-950/50'
-                                      : 'border-slate-800 bg-slate-900/90 hover:border-slate-700 hover:bg-slate-800/80'
-                              }`}
+                              className={`absolute top-1 bottom-1 rounded-md border px-2 py-1 text-left overflow-hidden transition flex flex-col justify-center ${genreBlockClasses(prog, isAiringNow, isSelected)}`}
                             >
                               <div className="flex items-center gap-1 min-w-0">
                                 {prog.is_live && (
@@ -466,45 +671,59 @@ export function GuidePage() {
       {inspected && (
         <div className="rounded-xl border border-indigo-500/30 bg-slate-900/90 p-4 shadow-lg">
           <div className="flex items-start justify-between gap-4">
-            <div className="space-y-1 min-w-0">
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="text-xs font-semibold text-indigo-300">
-                  {inspected.channel.channel_number != null ? `#${inspected.channel.channel_number} ` : ''}
-                  {inspected.channel.custom_name}
-                </span>
-                <span className="text-xs text-slate-500">•</span>
-                <span className="text-xs font-mono text-slate-300">
-                  {formatClock(inspected.programme.start_time)} – {formatClock(inspected.programme.stop_time)}
-                </span>
-                {inspected.programme.episode_num && (
-                  <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] font-mono text-slate-300">
-                    {inspected.programme.episode_num}
-                  </span>
-                )}
-                {inspected.programme.category && (
-                  <span className="rounded bg-indigo-500/15 border border-indigo-500/30 px-1.5 py-0.5 text-[10px] text-indigo-300">
-                    {inspected.programme.category}
-                  </span>
-                )}
-                {inspected.programme.rating && (
-                  <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-300">
-                    {inspected.programme.rating}
-                  </span>
-                )}
-                {inspected.programme.is_aed_generated && (
-                  <span className="inline-flex items-center gap-1 rounded bg-amber-500/15 border border-amber-500/30 px-1.5 py-0.5 text-[10px] text-amber-300">
-                    <Sparkles className="w-3 h-3" />
-                    AED / AI Generated
-                  </span>
-                )}
-              </div>
-              <h3 className="text-base font-bold text-white">{inspected.programme.display_title}</h3>
-              {inspected.programme.second_line && (
-                <p className="text-xs font-medium text-indigo-200">{inspected.programme.second_line}</p>
+            <div className="flex items-start gap-3.5 min-w-0">
+              {inspected.programme.icon_url && (
+                <img
+                  src={inspected.programme.icon_url}
+                  alt={inspected.programme.title}
+                  className="h-24 w-16 rounded-lg object-cover border border-slate-700 shrink-0 shadow"
+                />
               )}
-              <p className="text-xs text-slate-300 leading-relaxed max-w-4xl">
-                {inspected.programme.description || 'No synopsis available for this programme. Run AI EPG Enricher to auto-fill missing descriptions.'}
-              </p>
+              <div className="space-y-1 min-w-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-xs font-semibold text-indigo-300">
+                    {inspected.channel.channel_number != null ? `#${inspected.channel.channel_number} ` : ''}
+                    {inspected.channel.custom_name}
+                  </span>
+                  <span className="text-xs text-slate-500">•</span>
+                  <span className="text-xs font-mono text-slate-300">
+                    {formatClock(inspected.programme.start_time)} – {formatClock(inspected.programme.stop_time)}
+                  </span>
+                  {inspected.programme.episode_num && (
+                    <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] font-mono text-slate-300">
+                      {inspected.programme.episode_num}
+                    </span>
+                  )}
+                  {inspected.programme.category && (
+                    <span className="rounded bg-indigo-500/15 border border-indigo-500/30 px-1.5 py-0.5 text-[10px] text-indigo-300">
+                      {inspected.programme.category}
+                    </span>
+                  )}
+                  {inspected.programme.is_fallback && (
+                    <span className="rounded bg-emerald-500/15 border border-emerald-500/30 px-1.5 py-0.5 text-[10px] text-emerald-300">
+                      Fallback EPG
+                    </span>
+                  )}
+                  {inspected.programme.rating && (
+                    <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-300">
+                      {inspected.programme.rating}
+                    </span>
+                  )}
+                  {inspected.programme.is_aed_generated && (
+                    <span className="inline-flex items-center gap-1 rounded bg-amber-500/15 border border-amber-500/30 px-1.5 py-0.5 text-[10px] text-amber-300">
+                      <Sparkles className="w-3 h-3" />
+                      AED / AI Generated
+                    </span>
+                  )}
+                </div>
+                <h3 className="text-base font-bold text-white">{inspected.programme.display_title}</h3>
+                {inspected.programme.second_line && (
+                  <p className="text-xs font-medium text-indigo-200">{inspected.programme.second_line}</p>
+                )}
+                <p className="text-xs text-slate-300 leading-relaxed max-w-4xl">
+                  {inspected.programme.description || 'No synopsis available for this programme. Click Posters (TVMaze) or run AI EPG Enricher to auto-fill missing descriptions.'}
+                </p>
+              </div>
             </div>
 
             <div className="flex items-center gap-2 shrink-0">
@@ -560,6 +779,15 @@ export function GuidePage() {
           <Info className="w-3.5 h-3.5" />
           <span>Tip: Configure two-line titles and [LIVE]/[NEW] tags inside Layouts &amp; Editor → Layout Settings.</span>
         </div>
+      )}
+
+      {alignChannel && activeLayoutId && (
+        <TimeShiftAlignModal
+          layoutId={activeLayoutId}
+          channel={alignChannel}
+          onClose={() => setAlignChannel(null)}
+          onSaved={() => void guideQuery.refetch()}
+        />
       )}
 
       {playingChannel && activeLayoutId && (

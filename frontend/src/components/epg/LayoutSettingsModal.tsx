@@ -28,6 +28,10 @@ export function LayoutSettingsModal({ layout, onClose, onSaved }: LayoutSettings
   const [daysPast, setDaysPast] = useState(layout.epg_days_past);
   const [daysFuture, setDaysFuture] = useState(layout.epg_days_future);
   const [cfg, setCfg] = useState<EPGFormatConfig>(initialCfg);
+  const [fillGaps, setFillGaps] = useState(Boolean(layout.fill_epg_gaps));
+  const [gapFillerTitle, setGapFillerTitle] = useState(
+    layout.gap_filler_title || 'Programming Info Unavailable',
+  );
 
   const saveMutation = useMutation({
     mutationFn: () =>
@@ -36,6 +40,8 @@ export function LayoutSettingsModal({ layout, onClose, onSaved }: LayoutSettings
         epg_days_past: daysPast,
         epg_days_future: daysFuture,
         epg_format_config: cfg,
+        fill_epg_gaps: fillGaps,
+        gap_filler_title: gapFillerTitle.trim() || 'Programming Info Unavailable',
       }),
     onSuccess: () => {
       onSaved();
@@ -169,6 +175,31 @@ export function LayoutSettingsModal({ layout, onClose, onSaved }: LayoutSettings
                 {previewLine2 ? `\n${previewLine2}` : ''}
               </div>
             </div>
+          </div>
+
+          <div className="rounded-lg border border-slate-800 bg-slate-950 p-3 space-y-2.5">
+            <label className="flex items-center gap-2 text-white font-medium cursor-pointer">
+              <input
+                type="checkbox"
+                checked={fillGaps}
+                onChange={(e) => setFillGaps(e.target.checked)}
+              />
+              Smart EPG Gap-Filling (eliminate blank &quot;No Information&quot; holes)
+            </label>
+            <p className="text-[11px] text-slate-500">
+              Automatically fills uncovered guide gaps (15m+) with clean 2-hour blocks after merging each channel&apos;s primary and optional secondary fallback EPG.
+            </p>
+            {fillGaps && (
+              <div>
+                <label className="block text-slate-400 mb-1">Gap Filler Block Title</label>
+                <input
+                  type="text"
+                  value={gapFillerTitle}
+                  onChange={(e) => setGapFillerTitle(e.target.value)}
+                  className="w-full rounded border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-white"
+                />
+              </div>
+            )}
           </div>
         </div>
 

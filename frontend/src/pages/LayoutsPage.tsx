@@ -25,6 +25,7 @@ import {
   FolderPlus,
   GitMerge,
   GripVertical,
+  HeartPulse,
   Image as ImageIcon,
   Layers,
   Link2,
@@ -49,6 +50,7 @@ import { GroupAutoSyncModal } from '../components/epg/GroupAutoSyncModal';
 import { ChannelLogoModal } from '../components/epg/ChannelLogoModal';
 import { ChannelBackupModal } from '../components/epg/ChannelBackupModal';
 import { AutoFailoverModal } from '../components/epg/AutoFailoverModal';
+import { EPGHealthModal } from '../components/epg/EPGHealthModal';
 import { ChannelPlayerModal } from '../components/player/ChannelPlayerModal';
 
 interface SortableGroupItemProps {
@@ -388,6 +390,7 @@ export function LayoutsPage() {
   const [logoModalChannel, setLogoModalChannel] = useState<LayoutChannel | null>(null);
   const [backupModalChannel, setBackupModalChannel] = useState<LayoutChannel | null>(null);
   const [showAutoFailover, setShowAutoFailover] = useState(false);
+  const [showEPGHealth, setShowEPGHealth] = useState(false);
   const [previewChannel, setPreviewChannel] = useState<LayoutChannel | null>(null);
   const [autoHideDead, setAutoHideDead] = useState(false);
   const [showDuplicateModal, setShowDuplicateModal] = useState(false);
@@ -661,6 +664,8 @@ export function LayoutsPage() {
       is_hidden?: boolean;
       epg_channel_id?: string | null;
       clear_epg?: boolean;
+      fallback_epg_channel_id?: string | null;
+      clear_fallback_epg?: boolean;
       aed_profile_id?: string | null;
       clear_aed?: boolean;
       epg_time_offset_min?: number;
@@ -805,6 +810,15 @@ export function LayoutsPage() {
             >
               <Sparkles className="w-3.5 h-3.5" />
               Auto-Map EPG
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowEPGHealth(true)}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 px-3 py-2 text-xs font-medium text-rose-300"
+              title="Inspect EPG health & fix unmapped/empty channels inline"
+            >
+              <HeartPulse className="w-3.5 h-3.5" />
+              EPG Health
             </button>
             <button
               type="button"
@@ -1508,43 +1522,80 @@ export function LayoutsPage() {
             </div>
             <div className="max-h-64 overflow-auto divide-y divide-slate-800 rounded-lg border border-slate-800 bg-slate-950">
               {(epgPickerQuery.data?.channels ?? []).map((ec) => (
-                <button
+                <div
                   key={ec.id}
+                  className="w-full flex items-center justify-between px-3 py-2 text-left text-xs hover:bg-indigo-600/15 gap-2"
+                >
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateChannelMutation.mutate({
+                        channelId: mappingChannel.id,
+                        epg_channel_id: ec.id,
+                      })
+                    }
+                    className="flex-1 flex items-center justify-between min-w-0 text-left"
+                    title="Set as Primary EPG"
+                  >
+                    <div className="flex items-center gap-2 min-w-0">
+                      {ec.country_code && (
+                        <span className="px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300 font-mono text-[10px]">
+                          {ec.country_code}
+                        </span>
+                      )}
+                      <span className="text-white font-medium truncate">{ec.display_name}</span>
+                    </div>
+                    <span className="font-mono text-indigo-400 shrink-0 ml-2">{ec.xmltv_id}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateChannelMutation.mutate({
+                        channelId: mappingChannel.id,
+                        fallback_epg_channel_id: ec.id,
+                      })
+                    }
+                    className="shrink-0 rounded border border-emerald-500/30 bg-emerald-500/10 hover:bg-emerald-500/25 px-2 py-0.5 text-[10px] font-medium text-emerald-300"
+                    title="Set as Secondary Fallback EPG (fills missing gaps)"
+                  >
+                    + Fallback
+                  </button>
+                </div>
+              ))}
+            </div>
+            <div className="flex flex-wrap items-center gap-4 text-xs">
+              {mappingChannel.epg_channel_id && (
+                <button
                   type="button"
                   onClick={() =>
                     updateChannelMutation.mutate({
                       channelId: mappingChannel.id,
-                      epg_channel_id: ec.id,
+                      clear_epg: true,
                     })
                   }
-                  className="w-full flex items-center justify-between px-3 py-2 text-left text-xs hover:bg-indigo-600/20"
+                  className="text-rose-400 hover:underline"
                 >
-                  <div className="flex items-center gap-2 min-w-0">
-                    {ec.country_code && (
-                      <span className="px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300 font-mono text-[10px]">
-                        {ec.country_code}
-                      </span>
-                    )}
-                    <span className="text-white font-medium truncate">{ec.display_name}</span>
-                  </div>
-                  <span className="font-mono text-indigo-400 shrink-0 ml-2">{ec.xmltv_id}</span>
+                  Clear Primary EPG
                 </button>
-              ))}
+              )}
+              {mappingChannel.fallback_epg_xmltv_id && (
+                <span className="text-emerald-300 font-mono">
+                  Fallback: {mappingChannel.fallback_epg_xmltv_id}{' '}
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateChannelMutation.mutate({
+                        channelId: mappingChannel.id,
+                        clear_fallback_epg: true,
+                      })
+                    }
+                    className="text-rose-400 hover:underline ml-1"
+                  >
+                    (clear)
+                  </button>
+                </span>
+              )}
             </div>
-            {mappingChannel.epg_channel_id && (
-              <button
-                type="button"
-                onClick={() =>
-                  updateChannelMutation.mutate({
-                    channelId: mappingChannel.id,
-                    clear_epg: true,
-                  })
-                }
-                className="text-xs text-rose-400 hover:underline"
-              >
-                Clear EPG mapping (locks override)
-              </button>
-            )}
 
             {/* Assign AED Profile for PPV / Live Sports */}
             <div className="pt-3 border-t border-slate-800 space-y-2 text-xs">
@@ -1575,6 +1626,15 @@ export function LayoutsPage() {
             </div>
           </div>
         </div>
+      )}
+
+      {showEPGHealth && activeLayout && (
+        <EPGHealthModal
+          layoutId={activeLayout.id}
+          layoutName={activeLayout.name}
+          onClose={() => setShowEPGHealth(false)}
+          onChanged={invalidateLayoutData}
+        />
       )}
 
       {showAutoFailover && activeLayout && (

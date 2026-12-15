@@ -18,9 +18,12 @@ import type {
   EPGChannel,
   EPGCountry,
   EPGFormatConfig,
+  EPGHealthReport,
+  EPGPreset,
   EPGSource,
   EPGSyncStats,
   FormatRule,
+  GuideSearchHit,
   HealthCheckResult,
   Layout,
   LayoutChannel,
@@ -246,6 +249,8 @@ export const api = {
       epg_days_past?: number;
       epg_days_future?: number;
       epg_format_config?: EPGFormatConfig;
+      fill_epg_gaps?: boolean;
+      gap_filler_title?: string;
     },
   ) =>
     request<Layout>(`/api/v1/layouts/${layoutId}`, {
@@ -341,6 +346,8 @@ export const api = {
       custom_logo_url?: string;
       epg_channel_id?: string | null;
       clear_epg?: boolean;
+      fallback_epg_channel_id?: string | null;
+      clear_fallback_epg?: boolean;
       aed_profile_id?: string | null;
       clear_aed?: boolean;
       epg_time_offset_min?: number;
@@ -687,4 +694,35 @@ export const api = {
     request<{ deleted: boolean }>(`/api/v1/backups/${encodeURIComponent(filename)}`, {
       method: 'DELETE',
     }),
+
+  // EPG Experience Pro: Regional Presets, Health Queue, Global Guide Search & TVMaze Posters
+  listEPGPresets: () => request<{ presets: EPGPreset[] }>('/api/v1/epg/presets'),
+  installEPGPreset: (presetId: string) =>
+    request<{ epg_source_id: string; name: string; created: boolean; sync_queued: boolean }>(
+      `/api/v1/epg/presets/${encodeURIComponent(presetId)}/install`,
+      { method: 'POST' },
+    ),
+  getLayoutEPGHealth: (layoutId: string) =>
+    request<EPGHealthReport>(`/api/v1/layouts/${layoutId}/epg/health`),
+  searchLayoutGuide: (
+    layoutId: string,
+    opts: { q?: string; genre?: string; liveOnly?: boolean } = {},
+  ) => {
+    const params = new URLSearchParams();
+    if (opts.q) params.set('q', opts.q);
+    if (opts.genre) params.set('genre', opts.genre);
+    if (opts.liveOnly) params.set('live_only', 'true');
+    const qs = params.toString();
+    return request<{ query: string; results: GuideSearchHit[]; total: number }>(
+      `/api/v1/layouts/${layoutId}/guide/search${qs ? `?${qs}` : ''}`,
+    );
+  },
+  enrichLayoutPosters: (layoutId: string, limit = 15) =>
+    request<{ titles_scanned: number; titles_matched: number; programmes_updated: number }>(
+      `/api/v1/layouts/${layoutId}/epg/enrich-posters`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ limit }),
+      },
+    ),
 };

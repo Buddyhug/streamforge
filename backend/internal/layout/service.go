@@ -18,6 +18,8 @@ type Layout struct {
 	EPGDaysPast     int             `json:"epg_days_past"`
 	EPGDaysFuture   int             `json:"epg_days_future"`
 	EPGFormatConfig json.RawMessage `json:"epg_format_config"`
+	FillEPGGaps     bool            `json:"fill_epg_gaps"`
+	GapFillerTitle  string          `json:"gap_filler_title"`
 	ChannelCount    int             `json:"channel_count"`
 	GroupCount      int             `json:"group_count"`
 	CreatedAt       time.Time       `json:"created_at"`
@@ -31,6 +33,8 @@ type LayoutUpdate struct {
 	EPGDaysPast     *int             `json:"epg_days_past"`
 	EPGDaysFuture   *int             `json:"epg_days_future"`
 	EPGFormatConfig *json.RawMessage `json:"epg_format_config"`
+	FillEPGGaps     *bool            `json:"fill_epg_gaps"`
+	GapFillerTitle  *string          `json:"gap_filler_title"`
 }
 
 // Group represents a custom category inside a layout.
@@ -81,10 +85,12 @@ type Channel struct {
 	IsHidden          bool       `json:"is_hidden"`
 	CustomLogoURL     *string    `json:"custom_logo_url"`
 	ProviderLogoURL   *string    `json:"provider_logo_url"`
-	EPGChannelID      *uuid.UUID  `json:"epg_channel_id"`
-	EPGXMLTVID        *string     `json:"epg_xmltv_id"`
-	EPGDisplayName    *string     `json:"epg_display_name"`
-	AEDProfileID      *uuid.UUID  `json:"aed_profile_id"`
+	EPGChannelID         *uuid.UUID  `json:"epg_channel_id"`
+	EPGXMLTVID           *string     `json:"epg_xmltv_id"`
+	EPGDisplayName       *string     `json:"epg_display_name"`
+	FallbackEPGChannelID *uuid.UUID  `json:"fallback_epg_channel_id"`
+	FallbackEPGXMLTVID   *string     `json:"fallback_epg_xmltv_id"`
+	AEDProfileID         *uuid.UUID  `json:"aed_profile_id"`
 	AEDProfileName    *string     `json:"aed_profile_name"`
 	EPGMappingLocked  bool        `json:"epg_mapping_locked"`
 	EPGTimeOffsetMin  int         `json:"epg_time_offset_min"`
@@ -102,9 +108,11 @@ type ChannelUpdate struct {
 	SortOrder        *int         `json:"sort_order"`
 	IsHidden         *bool        `json:"is_hidden"`
 	CustomLogoURL    *string      `json:"custom_logo_url"`
-	EPGChannelID     *uuid.UUID   `json:"epg_channel_id"`
-	ClearEPG         bool         `json:"clear_epg"`
-	AEDProfileID     *uuid.UUID   `json:"aed_profile_id"`
+	EPGChannelID         *uuid.UUID   `json:"epg_channel_id"`
+	ClearEPG             bool         `json:"clear_epg"`
+	FallbackEPGChannelID *uuid.UUID   `json:"fallback_epg_channel_id"`
+	ClearFallbackEPG     bool         `json:"clear_fallback_epg"`
+	AEDProfileID         *uuid.UUID   `json:"aed_profile_id"`
 	ClearAED         bool         `json:"clear_aed"`
 	EPGTimeOffsetMin *int         `json:"epg_time_offset_min"`
 	BackupChannelIDs *[]uuid.UUID `json:"backup_channel_ids"`
@@ -124,7 +132,8 @@ func (s *Service) ListLayouts(ctx context.Context) ([]Layout, error) {
 	rows, err := s.pool.Query(ctx, `
 		SELECT
 			l.id, l.name, l.description, l.epg_days_past, l.epg_days_future,
-			l.epg_format_config, l.created_at, l.updated_at,
+			l.epg_format_config, l.fill_epg_gaps, l.gap_filler_title,
+			l.created_at, l.updated_at,
 			(SELECT COUNT(*) FROM layout_groups lg WHERE lg.layout_id = l.id) AS group_count,
 			(SELECT COUNT(*) FROM layout_channels lc WHERE lc.layout_id = l.id) AS channel_count
 		FROM layouts l
@@ -140,7 +149,8 @@ func (s *Service) ListLayouts(ctx context.Context) ([]Layout, error) {
 		var item Layout
 		if err := rows.Scan(
 			&item.ID, &item.Name, &item.Description, &item.EPGDaysPast, &item.EPGDaysFuture,
-			&item.EPGFormatConfig, &item.CreatedAt, &item.UpdatedAt, &item.GroupCount, &item.ChannelCount,
+			&item.EPGFormatConfig, &item.FillEPGGaps, &item.GapFillerTitle,
+			&item.CreatedAt, &item.UpdatedAt, &item.GroupCount, &item.ChannelCount,
 		); err != nil {
 			return nil, err
 		}
@@ -160,10 +170,10 @@ func (s *Service) CreateLayout(ctx context.Context, name string, description *st
 	err := s.pool.QueryRow(ctx, `
 		INSERT INTO layouts (name, description, epg_days_past, epg_days_future)
 		VALUES ($1, $2, $3, $4)
-		RETURNING id, name, description, epg_days_past, epg_days_future, epg_format_config, created_at, updated_at
+		RETURNING id, name, description, epg_days_past, epg_days_future, epg_format_config, fill_epg_gaps, gap_filler_title, created_at, updated_at
 	`, name, description, daysPast, daysFuture).Scan(
 		&item.ID, &item.Name, &item.Description, &item.EPGDaysPast, &item.EPGDaysFuture,
-		&item.EPGFormatConfig, &item.CreatedAt, &item.UpdatedAt,
+		&item.EPGFormatConfig, &item.FillEPGGaps, &item.GapFillerTitle, &item.CreatedAt, &item.UpdatedAt,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("creating layout: %w", err)
@@ -185,12 +195,14 @@ func (s *Service) UpdateLayout(ctx context.Context, id uuid.UUID, u LayoutUpdate
 			epg_days_past     = COALESCE($4, epg_days_past),
 			epg_days_future   = COALESCE($5, epg_days_future),
 			epg_format_config = COALESCE($6::jsonb, epg_format_config),
+			fill_epg_gaps     = COALESCE($7, fill_epg_gaps),
+			gap_filler_title  = COALESCE($8, gap_filler_title),
 			updated_at        = NOW()
 		WHERE id = $1
-		RETURNING id, name, description, epg_days_past, epg_days_future, epg_format_config, created_at, updated_at
-	`, id, u.Name, u.Description, u.EPGDaysPast, u.EPGDaysFuture, nullableJSON(fmtJSON)).Scan(
+		RETURNING id, name, description, epg_days_past, epg_days_future, epg_format_config, fill_epg_gaps, gap_filler_title, created_at, updated_at
+	`, id, u.Name, u.Description, u.EPGDaysPast, u.EPGDaysFuture, nullableJSON(fmtJSON), u.FillEPGGaps, u.GapFillerTitle).Scan(
 		&item.ID, &item.Name, &item.Description, &item.EPGDaysPast, &item.EPGDaysFuture,
-		&item.EPGFormatConfig, &item.CreatedAt, &item.UpdatedAt,
+		&item.EPGFormatConfig, &item.FillEPGGaps, &item.GapFillerTitle, &item.CreatedAt, &item.UpdatedAt,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("updating layout: %w", err)
@@ -346,6 +358,7 @@ func (s *Service) ListChannels(ctx context.Context, layoutID uuid.UUID, groupID 
 			lc.channel_number, lc.sort_order, lc.is_hidden,
 			lc.custom_logo_url, pc.tvg_logo,
 			lc.epg_channel_id, ec.xmltv_id, ec.display_name,
+			lc.fallback_epg_channel_id, fec.xmltv_id,
 			lc.aed_profile_id, ap.name,
 			lc.epg_mapping_locked, lc.epg_time_offset_min, lc.backup_channel_ids,
 			COALESCE(pc.health_status, 'unknown'), pc.health_latency_ms, pc.health_resolution
@@ -354,6 +367,7 @@ func (s *Service) ListChannels(ctx context.Context, layoutID uuid.UUID, groupID 
 		JOIN provider_channels pc ON pc.id = lc.provider_channel_id
 		JOIN sources src ON src.id = pc.source_id
 		LEFT JOIN epg_channels ec ON ec.id = lc.epg_channel_id
+		LEFT JOIN epg_channels fec ON fec.id = lc.fallback_epg_channel_id
 		LEFT JOIN aed_profiles ap ON ap.id = lc.aed_profile_id
 		WHERE lc.layout_id = $1
 		  AND ($2::uuid IS NULL OR lc.layout_group_id = $2)
@@ -376,6 +390,7 @@ func (s *Service) ListChannels(ctx context.Context, layoutID uuid.UUID, groupID 
 			&c.ChannelNumber, &c.SortOrder, &c.IsHidden,
 			&c.CustomLogoURL, &c.ProviderLogoURL,
 			&c.EPGChannelID, &c.EPGXMLTVID, &c.EPGDisplayName,
+			&c.FallbackEPGChannelID, &c.FallbackEPGXMLTVID,
 			&c.AEDProfileID, &c.AEDProfileName,
 			&c.EPGMappingLocked, &c.EPGTimeOffsetMin, &c.BackupChannelIDs,
 			&c.HealthStatus, &c.HealthLatencyMs, &c.HealthResolution,
@@ -462,6 +477,17 @@ func (s *Service) UpdateChannel(ctx context.Context, layoutID, channelID uuid.UU
 		}
 	}
 
+	if u.ClearFallbackEPG {
+		_, err := s.pool.Exec(ctx, `
+			UPDATE layout_channels
+			SET fallback_epg_channel_id = NULL
+			WHERE id = $2 AND layout_id = $1
+		`, layoutID, channelID)
+		if err != nil {
+			return err
+		}
+	}
+
 	if u.ClearAED {
 		_, err := s.pool.Exec(ctx, `
 			UPDATE layout_channels
@@ -484,21 +510,22 @@ func (s *Service) UpdateChannel(ctx context.Context, layoutID, channelID uuid.UU
 	_, err := s.pool.Exec(ctx, `
 		UPDATE layout_channels
 		SET
-			custom_name         = COALESCE($3, custom_name),
-			layout_group_id     = COALESCE($4, layout_group_id),
-			channel_number      = COALESCE($5, channel_number),
-			sort_order          = COALESCE($6, sort_order),
-			is_hidden           = COALESCE($7, is_hidden),
-			custom_logo_url     = COALESCE($8, custom_logo_url),
-			epg_channel_id      = CASE WHEN $9::uuid IS NOT NULL THEN $9 ELSE epg_channel_id END,
-			epg_mapping_locked  = CASE WHEN $10 THEN TRUE ELSE epg_mapping_locked END,
-			epg_time_offset_min = COALESCE($11, epg_time_offset_min),
-			aed_profile_id      = COALESCE($12, aed_profile_id),
-			backup_channel_ids  = CASE WHEN $13 THEN $14::uuid[] ELSE backup_channel_ids END
+			custom_name             = COALESCE($3, custom_name),
+			layout_group_id         = COALESCE($4, layout_group_id),
+			channel_number          = COALESCE($5, channel_number),
+			sort_order              = COALESCE($6, sort_order),
+			is_hidden               = COALESCE($7, is_hidden),
+			custom_logo_url         = COALESCE($8, custom_logo_url),
+			epg_channel_id          = CASE WHEN $9::uuid IS NOT NULL THEN $9 ELSE epg_channel_id END,
+			epg_mapping_locked      = CASE WHEN $10 THEN TRUE ELSE epg_mapping_locked END,
+			epg_time_offset_min     = COALESCE($11, epg_time_offset_min),
+			aed_profile_id          = COALESCE($12, aed_profile_id),
+			backup_channel_ids      = CASE WHEN $13 THEN $14::uuid[] ELSE backup_channel_ids END,
+			fallback_epg_channel_id = CASE WHEN $15::uuid IS NOT NULL THEN $15 ELSE fallback_epg_channel_id END
 		WHERE id = $2 AND layout_id = $1
 	`, layoutID, channelID, u.CustomName, u.LayoutGroupID, u.ChannelNumber, u.SortOrder,
 		u.IsHidden, u.CustomLogoURL, u.EPGChannelID, epgLocked, u.EPGTimeOffsetMin,
-		u.AEDProfileID, updateBackups, backups)
+		u.AEDProfileID, updateBackups, backups, u.FallbackEPGChannelID)
 	return err
 }
 

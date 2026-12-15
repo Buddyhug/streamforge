@@ -39,15 +39,21 @@ type Server struct {
 	usersSvc   *users.Service
 	cloudSvc   *cloud.Service
 	notifySvc  *notify.Service
-	workerEng  *worker.Engine
-	xcSrv      *xc.Server
-	exportsDir string
-	logosDir   string
+	workerEng     *worker.Engine
+	xcSrv         *xc.Server
+	exportsDir    string
+	logosDir      string
+	tvmazeBaseURL string
 }
 
 // SetNotifier attaches the optional alert/webhook notification service.
 func (s *Server) SetNotifier(n *notify.Service) {
 	s.notifySvc = n
+}
+
+// SetTVMazeBaseURL overrides the TVMaze metadata API host (used in automated tests).
+func (s *Server) SetTVMazeBaseURL(u string) {
+	s.tvmazeBaseURL = u
 }
 
 // NewServer creates a configured HTTP API Server.
@@ -156,6 +162,8 @@ func (s *Server) Router() http.Handler {
 			r.Post("/epg/sources/{id}/sync", s.handleSyncEPGSource)
 			r.Get("/epg/channels", s.handleSearchEPGChannels)
 			r.Get("/epg/countries", s.handleListEPGCountries)
+			r.Get("/epg/presets", s.handleListEPGPresets)
+			r.Post("/epg/presets/{presetId}/install", s.handleInstallEPGPreset)
 
 			// Advanced EPG Dummies (AED)
 			r.Get("/aed/profiles", s.handleListAEDProfiles)
@@ -182,11 +190,14 @@ func (s *Server) Router() http.Handler {
 			r.Get("/layouts/{id}/backup", s.handleExportLayoutBackup)
 			r.Post("/layouts/{id}/auto-sync", s.handleRunLayoutAutoSync)
 			r.Post("/layouts/{id}/epg/auto-map", s.handleAutoMapLayoutEPG)
+			r.Get("/layouts/{id}/epg/health", s.handleLayoutEPGHealth)
+			r.Post("/layouts/{id}/epg/enrich-posters", s.handleEnrichLayoutPosters)
 			r.Post("/layouts/{id}/aed/run", s.handleRunLayoutAEDs)
 			r.Post("/layouts/{id}/logos/auto-match", s.handleAutoMatchLayoutLogos)
 			r.Post("/layouts/{id}/failover/auto-link", s.handleAutoLinkFailover)
 			r.Post("/layouts/{id}/health-check", s.handleLayoutHealthCheck)
 			r.Get("/layouts/{id}/guide", s.handleLayoutGuide)
+			r.Get("/layouts/{id}/guide/search", s.handleSearchLayoutGuide)
 
 			r.Get("/layouts/{id}/groups", s.handleListLayoutGroups)
 			r.Post("/layouts/{id}/groups", s.handleCreateLayoutGroup)

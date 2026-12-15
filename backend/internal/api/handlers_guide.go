@@ -28,22 +28,26 @@ type guideProgrammeDTO struct {
 	Description   string    `json:"description,omitempty"`
 	Category      string    `json:"category,omitempty"`
 	EpisodeNum    string    `json:"episode_num,omitempty"`
+	IconURL       string    `json:"icon_url,omitempty"`
 	Rating        string    `json:"rating,omitempty"`
 	IsLive        bool      `json:"is_live"`
 	IsNew         bool      `json:"is_new"`
 	IsAED         bool      `json:"is_aed_generated"`
+	IsFallback    bool      `json:"is_fallback,omitempty"`
+	IsGapFiller   bool      `json:"is_gap_filler,omitempty"`
 }
 
 type guideChannelDTO struct {
-	ID               uuid.UUID           `json:"id"`
-	GroupID          uuid.UUID           `json:"group_id"`
-	GroupName        string              `json:"group_name"`
-	CustomName       string              `json:"custom_name"`
-	ChannelNumber    *int                `json:"channel_number"`
-	LogoURL          string              `json:"logo_url"`
-	EPGChannelID     *uuid.UUID          `json:"epg_channel_id"`
-	EPGXMLTVID       *string             `json:"epg_xmltv_id"`
-	EPGTimeOffsetMin int                 `json:"epg_time_offset_min"`
+	ID                   uuid.UUID           `json:"id"`
+	GroupID              uuid.UUID           `json:"group_id"`
+	GroupName            string              `json:"group_name"`
+	CustomName           string              `json:"custom_name"`
+	ChannelNumber        *int                `json:"channel_number"`
+	LogoURL              string              `json:"logo_url"`
+	EPGChannelID         *uuid.UUID          `json:"epg_channel_id"`
+	EPGXMLTVID           *string             `json:"epg_xmltv_id"`
+	FallbackEPGChannelID *uuid.UUID          `json:"fallback_epg_channel_id"`
+	EPGTimeOffsetMin     int                 `json:"epg_time_offset_min"`
 	AEDProfileName   *string             `json:"aed_profile_name"`
 	HealthStatus     string              `json:"health_status"`
 	HealthResolution *string             `json:"health_resolution"`
@@ -100,14 +104,19 @@ func (s *Server) handleLayoutGuide(w http.ResponseWriter, r *http.Request) {
 
 	ctx := r.Context()
 
-	// Load layout formatting config
-	var layoutName string
-	var formatCfgRaw []byte
+	// Load layout formatting config + gap-filling settings
+	var (
+		layoutName     string
+		formatCfgRaw   []byte
+		fillGaps       bool
+		gapFillerTitle string
+	)
 	if err := s.pool.QueryRow(ctx, `
-		SELECT name, COALESCE(epg_format_config, '{}'::jsonb)
+		SELECT name, COALESCE(epg_format_config, '{}'::jsonb),
+		       COALESCE(fill_epg_gaps, FALSE), COALESCE(NULLIF(gap_filler_title, ''), 'Programming Info Unavailable')
 		FROM layouts
 		WHERE id = $1
-	`, layoutID).Scan(&layoutName, &formatCfgRaw); err != nil {
+	`, layoutID).Scan(&layoutName, &formatCfgRaw, &fillGaps, &gapFillerTitle); err != nil {
 		writeError(w, http.StatusNotFound, "not_found", "layout not found")
 		return
 	}
@@ -148,6 +157,7 @@ func (s *Server) handleLayoutGuide(w http.ResponseWriter, r *http.Request) {
 			COALESCE(NULLIF(lc.custom_logo_url, ''), pc.tvg_logo, ''),
 			lc.epg_channel_id,
 			ec.xmltv_id,
+			lc.fallback_epg_channel_id,
 			lc.epg_time_offset_min,
 			ap.name,
 			COALESCE(pc.health_status, 'unknown'),
@@ -191,6 +201,7 @@ func (s *Server) handleLayoutGuide(w http.ResponseWriter, r *http.Request) {
 			&ch.LogoURL,
 			&ch.EPGChannelID,
 			&ch.EPGXMLTVID,
+			&ch.FallbackEPGChannelID,
 			&ch.EPGTimeOffsetMin,
 			&ch.AEDProfileName,
 			&ch.HealthStatus,
@@ -234,6 +245,9 @@ func (s *Server) handleLayoutGuide(w http.ResponseWriter, r *http.Request) {
 		if ch.EPGChannelID != nil {
 			epgIDSet[*ch.EPGChannelID] = struct{}{}
 		}
+		if ch.FallbackEPGChannelID != nil {
+			epgIDSet[*ch.FallbackEPGChannelID] = struct{}{}
+		}
 		if ch.EPGTimeOffsetMin < minOffset {
 			minOffset = ch.EPGTimeOffsetMin
 		}
@@ -262,6 +276,7 @@ func (s *Server) handleLayoutGuide(w http.ResponseWriter, r *http.Request) {
 		Description string
 		Category    string
 		EpisodeNum  string
+		IconURL     string
 		Rating      string
 		IsLive      bool
 		IsNew       bool
@@ -279,7 +294,7 @@ func (s *Server) handleLayoutGuide(w http.ResponseWriter, r *http.Request) {
 			SELECT
 				id, epg_channel_id, start_time, stop_time,
 				title, COALESCE(sub_title, ''), COALESCE(description, ''),
-				COALESCE(category, ''), COALESCE(episode_num, ''), COALESCE(rating, ''),
+				COALESCE(category, ''), COALESCE(episode_num, ''), COALESCE(icon_url, ''), COALESCE(rating, ''),
 				is_live, is_new, is_aed_generated
 			FROM epg_programmes
 			WHERE epg_channel_id = ANY($1)
@@ -298,7 +313,7 @@ func (s *Server) handleLayoutGuide(w http.ResponseWriter, r *http.Request) {
 			if scanErr := pRows.Scan(
 				&p.ID, &p.EPGChanID, &p.StartTime, &p.StopTime,
 				&p.Title, &p.SubTitle, &p.Description,
-				&p.Category, &p.EpisodeNum, &p.Rating,
+				&p.Category, &p.EpisodeNum, &p.IconURL, &p.Rating,
 				&p.IsLive, &p.IsNew, &p.IsAED,
 			); scanErr != nil {
 				writeError(w, http.StatusInternalServerError, "db_error", "failed to scan guide programmes")
@@ -309,43 +324,87 @@ func (s *Server) handleLayoutGuide(w http.ResponseWriter, r *http.Request) {
 	}
 
 	for i := range channels {
-		if channels[i].EPGChannelID == nil {
+		if channels[i].EPGChannelID == nil && channels[i].FallbackEPGChannelID == nil {
 			continue
 		}
 		offset := time.Duration(channels[i].EPGTimeOffsetMin) * time.Minute
-		for _, rp := range progsByEPG[*channels[i].EPGChannelID] {
-			st := rp.StartTime.Add(offset)
-			et := rp.StopTime.Add(offset)
-			if !et.After(windowStart) || !st.Before(windowEnd) {
-				continue
+		toExportRows := func(list []rawProg) ([]export.XMLTVProgrammeRow, map[string]rawProg) {
+			out := make([]export.XMLTVProgrammeRow, 0, len(list))
+			meta := make(map[string]rawProg, len(list))
+			for _, rp := range list {
+				st := rp.StartTime.Add(offset)
+				et := rp.StopTime.Add(offset)
+				if !et.After(windowStart) || !st.Before(windowEnd) {
+					continue
+				}
+				row := export.XMLTVProgrammeRow{
+					StartTime:   st,
+					StopTime:    et,
+					Title:       rp.Title,
+					SubTitle:    rp.SubTitle,
+					Description: rp.Description,
+					Category:    rp.Category,
+					EpisodeNum:  rp.EpisodeNum,
+					IconURL:     rp.IconURL,
+					Rating:      rp.Rating,
+					IsLive:      rp.IsLive,
+					IsNew:       rp.IsNew,
+				}
+				out = append(out, row)
+				meta[st.UTC().Format(time.RFC3339)+"|"+rp.Title] = rp
 			}
-			line1, line2 := export.FormatProgrammeLines(export.XMLTVProgrammeRow{
-				StartTime:   st,
-				StopTime:    et,
-				Title:       rp.Title,
-				SubTitle:    rp.SubTitle,
-				Description: rp.Description,
-				Category:    rp.Category,
-				EpisodeNum:  rp.EpisodeNum,
-				Rating:      rp.Rating,
-				IsLive:      rp.IsLive,
-				IsNew:       rp.IsNew,
-			}, fmtCfg)
+			return out, meta
+		}
+
+		var primaryRows, fallbackRows []export.XMLTVProgrammeRow
+		primaryMeta := map[string]rawProg{}
+		fallbackMeta := map[string]rawProg{}
+		if channels[i].EPGChannelID != nil {
+			primaryRows, primaryMeta = toExportRows(progsByEPG[*channels[i].EPGChannelID])
+		}
+		if channels[i].FallbackEPGChannelID != nil {
+			fallbackRows, fallbackMeta = toExportRows(progsByEPG[*channels[i].FallbackEPGChannelID])
+		}
+
+		merged := export.MergeFallbackAndFillGaps(primaryRows, fallbackRows, "", windowStart, windowEnd, fillGaps, gapFillerTitle)
+		var synthID int64 = -1
+		for _, mp := range merged {
+			line1, line2 := export.FormatProgrammeLines(mp, fmtCfg)
+			key := mp.StartTime.UTC().Format(time.RFC3339) + "|" + mp.Title
+			var progID int64
+			isAED := false
+			isFallback := false
+			isGapFiller := false
+			if rp, ok := primaryMeta[key]; ok {
+				progID = rp.ID
+				isAED = rp.IsAED
+			} else if rp, ok := fallbackMeta[key]; ok {
+				progID = rp.ID
+				isAED = rp.IsAED
+				isFallback = true
+			} else {
+				progID = synthID
+				synthID--
+				isGapFiller = true
+			}
 			channels[i].Programmes = append(channels[i].Programmes, guideProgrammeDTO{
-				ID:           rp.ID,
-				StartTime:    st,
-				StopTime:     et,
-				Title:        rp.Title,
+				ID:           progID,
+				StartTime:    mp.StartTime,
+				StopTime:     mp.StopTime,
+				Title:        mp.Title,
 				DisplayTitle: line1,
 				SecondLine:   line2,
-				SubTitle:     rp.SubTitle,
-				Description:  rp.Description,
-				Category:     rp.Category,
-				EpisodeNum:   rp.EpisodeNum,
-				Rating:       rp.Rating,
-				IsLive:       rp.IsLive,
-				IsNew:        rp.IsNew,
-				IsAED:        rp.IsAED,
+				SubTitle:     mp.SubTitle,
+				Description:  mp.Description,
+				Category:     mp.Category,
+				EpisodeNum:   mp.EpisodeNum,
+				IconURL:      mp.IconURL,
+				Rating:       mp.Rating,
+				IsLive:       mp.IsLive,
+				IsNew:        mp.IsNew,
+				IsAED:        isAED,
+				IsFallback:   isFallback,
+				IsGapFiller:  isGapFiller,
 			})
 		}
 	}
@@ -358,6 +417,8 @@ func (s *Server) handleLayoutGuide(w http.ResponseWriter, r *http.Request) {
 		"window_end":        windowEnd,
 		"hours":             hours,
 		"offset_hours":      offsetHours,
+		"fill_epg_gaps":     fillGaps,
+		"gap_filler_title":  gapFillerTitle,
 		"epg_format_config": fmtCfg,
 		"groups":            groups,
 		"channels":          channels,

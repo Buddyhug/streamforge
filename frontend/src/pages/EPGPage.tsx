@@ -1,6 +1,6 @@
 import { FormEvent, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Calendar, Globe, Plus, RefreshCw, Search, Trash2, Upload } from 'lucide-react';
+import { Calendar, CheckCircle2, Globe, Plus, RefreshCw, Search, Sparkles, Trash2, Upload } from 'lucide-react';
 import { api } from '../api/client';
 
 export function EPGPage() {
@@ -19,6 +19,25 @@ export function EPGPage() {
   const epgSourcesQuery = useQuery({
     queryKey: ['epg-sources'],
     queryFn: api.listEPGSources,
+  });
+
+  const presetsQuery = useQuery({
+    queryKey: ['epg-presets'],
+    queryFn: api.listEPGPresets,
+  });
+
+  const installPresetMutation = useMutation({
+    mutationFn: (presetId: string) => api.installEPGPreset(presetId),
+    onSuccess: (res) => {
+      setFeedback(
+        `${res.created ? 'Installed' : 'Updated'} "${res.name}"${
+          res.sync_queued ? ' and queued background EPG sync!' : '.'
+        }`,
+      );
+      void qc.invalidateQueries({ queryKey: ['epg-sources'] });
+      void qc.invalidateQueries({ queryKey: ['epg-presets'] });
+    },
+    onError: (err) => setFeedback(err instanceof Error ? err.message : 'Failed to install EPG preset'),
   });
 
   const countriesQuery = useQuery({
@@ -111,8 +130,66 @@ export function EPGPage() {
       <div>
         <h2 className="text-2xl font-bold text-white">EPG Sources &amp; Curated Catalog</h2>
         <p className="text-sm text-slate-400">
-          Stream-parse external XMLTV guides (`.xml`, `.xml.gz`, `.zip`) or connect a Curated EPG catalog service and browse channels by country.
+          Stream-parse external XMLTV guides (`.xml`, `.xml.gz`, `.zip`), install free regional EPG presets in one click, or connect a Curated EPG catalog service.
         </p>
+      </div>
+
+      {/* One-Click Regional EPG Directory */}
+      <div className="rounded-xl border border-indigo-500/30 bg-slate-900/70 p-4 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="text-sm font-semibold text-white flex items-center gap-2">
+              <Sparkles className="w-4 h-4 text-indigo-400" />
+              One-Click Regional EPG Directory (Free Public XMLTV)
+            </h3>
+            <p className="text-xs text-slate-400">
+              Add verified open `.xml.gz` regional guides in one click — StreamForge automatically trims them to only your selected channels and refreshes every 12h.
+            </p>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
+          {(presetsQuery.data?.presets ?? []).map((p) => (
+            <div
+              key={p.id}
+              className="rounded-lg border border-slate-800 bg-slate-950/70 p-3 flex flex-col justify-between gap-2"
+            >
+              <div className="space-y-1">
+                <div className="flex items-center justify-between gap-1.5">
+                  <span className="rounded bg-indigo-500/15 border border-indigo-500/30 px-1.5 py-0.5 text-[10px] font-mono font-bold text-indigo-300">
+                    {p.country_code}
+                  </span>
+                  <span className="text-[10px] text-slate-500">{p.region}</span>
+                </div>
+                <div className="text-xs font-semibold text-white leading-snug">{p.name}</div>
+                <p className="text-[11px] text-slate-400 leading-snug line-clamp-2">{p.description}</p>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => installPresetMutation.mutate(p.id)}
+                disabled={installPresetMutation.isPending}
+                className={`w-full inline-flex items-center justify-center gap-1 rounded-md px-2.5 py-1.5 text-[11px] font-medium transition ${
+                  p.already_added
+                    ? 'border border-emerald-500/30 bg-emerald-500/10 text-emerald-300 hover:bg-emerald-500/20'
+                    : 'bg-indigo-600 hover:bg-indigo-500 text-white'
+                }`}
+              >
+                {p.already_added ? (
+                  <>
+                    <CheckCircle2 className="w-3 h-3" />
+                    Added (Re-Sync)
+                  </>
+                ) : (
+                  <>
+                    <Plus className="w-3 h-3" />
+                    Add &amp; Sync
+                  </>
+                )}
+              </button>
+            </div>
+          ))}
+        </div>
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">

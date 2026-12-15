@@ -98,6 +98,8 @@ export interface Layout {
   epg_days_past: number;
   epg_days_future: number;
   epg_format_config: EPGFormatConfig;
+  fill_epg_gaps?: boolean;
+  gap_filler_title?: string;
   channel_count: number;
   group_count: number;
   created_at: string;
@@ -141,6 +143,8 @@ export interface LayoutChannel {
   epg_channel_id: string | null;
   epg_xmltv_id: string | null;
   epg_display_name: string | null;
+  fallback_epg_channel_id?: string | null;
+  fallback_epg_xmltv_id?: string | null;
   aed_profile_id: string | null;
   aed_profile_name: string | null;
   epg_mapping_locked: boolean;
@@ -423,10 +427,13 @@ export interface GuideProgramme {
   description?: string;
   category?: string;
   episode_num?: string;
+  icon_url?: string;
   rating?: string;
   is_live: boolean;
   is_new: boolean;
   is_aed_generated: boolean;
+  is_fallback?: boolean;
+  is_gap_filler?: boolean;
 }
 
 export interface GuideChannel {
@@ -438,6 +445,7 @@ export interface GuideChannel {
   logo_url: string;
   epg_channel_id: string | null;
   epg_xmltv_id: string | null;
+  fallback_epg_channel_id?: string | null;
   epg_time_offset_min: number;
   aed_profile_name: string | null;
   health_status: 'unknown' | 'online' | 'degraded' | 'offline';
@@ -559,4 +567,71 @@ export interface StudioBackupSummary {
   aed_count: number;
   logo_packs_count: number;
   channels_count: number;
+}
+
+export interface EPGPreset {
+  id: string;
+  name: string;
+  region: string;
+  country_code: string;
+  description: string;
+  url: string;
+  already_added: boolean;
+}
+
+export interface EPGSuggestion {
+  epg_channel_id: string;
+  xmltv_id: string;
+  display_name: string;
+  epg_source_name: string;
+  country_code: string | null;
+  score: number;
+  upcoming_count: number;
+}
+
+export interface EPGHealthChannel {
+  layout_channel_id: string;
+  custom_name: string;
+  group_name: string;
+  channel_number: number | null;
+  epg_channel_id: string | null;
+  epg_xmltv_id: string | null;
+  fallback_epg_channel_id: string | null;
+  fallback_epg_xmltv_id: string | null;
+  aed_profile_name: string | null;
+  status: 'healthy' | 'expiring' | 'empty' | 'unmapped';
+  upcoming_count: number;
+  hours_remaining: number;
+  suggestions: EPGSuggestion[];
+}
+
+export interface EPGHealthReport {
+  summary: {
+    total: number;
+    healthy: number;
+    expiring: number;
+    empty: number;
+    unmapped: number;
+  };
+  channels: EPGHealthChannel[];
+}
+
+export interface GuideSearchHit {
+  programme_id: number;
+  layout_channel_id: string;
+  channel_name: string;
+  channel_number: number | null;
+  channel_logo: string;
+  group_name: string;
+  title: string;
+  sub_title?: string;
+  description?: string;
+  category?: string;
+  episode_num?: string;
+  icon_url?: string;
+  start_time: string;
+  stop_time: string;
+  is_live: boolean;
+  is_new: boolean;
+  on_now: boolean;
 }
