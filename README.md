@@ -1,6 +1,6 @@
 # StreamForge — Self-Hosted IPTV Editor & Xtream Codes Server
 
-A self-hosted, multi-user IPTV playlist and EPG editor with streaming M3U/Xtream Codes/XMLTV ingestion, virtualized drag-and-drop editing, auto-syncing categories, Advanced EPG Dummies (AEDs), Dropbox & Google Drive cloud sync, and a built-in Xtream Codes (XC) API server.
+A self-hosted, multi-user IPTV playlist & EPG studio and Xtream Codes API server with streaming M3U/XC/XMLTV ingestion, virtualized drag-and-drop editing, US Region/State local programming builder, Live Stream Quality deduplication (Deduplicate All / Hide SD When HD Exists), Shared-Tuner stream multiplexing, AI EPG Studio, Advanced EPG Dummies (AEDs), Content & IMDb Metadata Hub (TMDB + Official IMDb Ratings + OMDb), Subtitles & VOD Studio (OpenSubtitles/SubDL/AI Translation/HLS CC injection), Easy TV Setup QR codes, Full-Screen Watch Portal, and Dropbox/Google Drive cloud sync.
 
 ## Tech Stack
 
