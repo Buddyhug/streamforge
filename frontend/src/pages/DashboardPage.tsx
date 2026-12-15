@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 import { api } from '../api/client';
 import type { UserInfo } from '../types/api';
+import { TVSetupCard } from '../components/TVSetupCard';
 
 interface DashboardPageProps {
   user: UserInfo;
@@ -490,6 +491,9 @@ export function DashboardPage({ user, onUserUpdated, onNavigate }: DashboardPage
           </p>
         </div>
       </div>
+
+      {/* Easy TV Setup, QR Codes, Live LAN/Remote Address & Shared-Tuner Telemetry */}
+      <TVSetupCard isAdmin={user.role === 'admin'} />
     </div>
   );
 }

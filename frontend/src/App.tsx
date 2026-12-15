@@ -10,6 +10,7 @@ import {
   LayoutGrid,
   Layers,
   LogOut,
+  PlayCircle,
   Radio,
   Subtitles,
   Trophy,
@@ -30,15 +31,17 @@ import { AlertsPage } from './pages/AlertsPage';
 import { SettingsBackupsPage } from './pages/SettingsBackupsPage';
 import { SubtitlesPage } from './pages/SubtitlesPage';
 import { MetadataPage } from './pages/MetadataPage';
+import { WatchPortalPage } from './pages/WatchPortalPage';
 import { AEDPage } from './pages/AEDPage';
 import { AIEPGPage } from './pages/AIEPGPage';
 
-type Tab = 'dashboard' | 'layouts' | 'guide' | 'sources' | 'epg' | 'metadata' | 'subtitles' | 'ai' | 'aed' | 'cloud' | 'alerts' | 'backups' | 'users';
+type Tab = 'dashboard' | 'watch' | 'layouts' | 'guide' | 'sources' | 'epg' | 'metadata' | 'subtitles' | 'ai' | 'aed' | 'cloud' | 'alerts' | 'backups' | 'users';
 
 export function App() {
   const [user, setUser] = useState<UserInfo | null>(null);
   const [checkingAuth, setCheckingAuth] = useState(true);
   const [tab, setTab] = useState<Tab>('dashboard');
+  const [cinemaMode, setCinemaMode] = useState(false);
 
   useEffect(() => {
     const token = getStoredToken();
@@ -67,6 +70,7 @@ export function App() {
 
   const navItems: Array<{ id: Tab; label: string; icon: typeof Layers; adminOnly?: boolean }> = [
     { id: 'dashboard', label: 'Live Dashboard', icon: Activity },
+    { id: 'watch', label: 'Watch Portal (TV & VOD)', icon: PlayCircle },
     { id: 'layouts', label: 'Layouts & Editor', icon: Layers },
     { id: 'guide', label: 'TV Guide Preview', icon: LayoutGrid },
     { id: 'sources', label: 'IPTV Sources (M3U / XC)', icon: Radio },
@@ -83,7 +87,8 @@ export function App() {
 
   return (
     <div className="min-h-screen flex bg-slate-950 text-slate-100">
-      {/* Sidebar */}
+      {/* Sidebar (hidden during Watch Portal Cinema Mode) */}
+      {!(tab === 'watch' && cinemaMode) && (
       <aside className="w-64 shrink-0 border-r border-slate-800 bg-slate-900/70 flex flex-col">
         <div className="p-5 border-b border-slate-800 flex items-center gap-2.5">
           <div className="h-9 w-9 rounded-lg bg-indigo-600/20 border border-indigo-500/40 flex items-center justify-center text-indigo-400">
@@ -135,6 +140,7 @@ export function App() {
           </button>
         </div>
       </aside>
+      )}
 
       {/* Main Content */}
       <main className="flex-1 p-6 overflow-auto">
@@ -143,6 +149,12 @@ export function App() {
             user={user}
             onUserUpdated={setUser}
             onNavigate={(nextTab) => setTab(nextTab)}
+          />
+        )}
+        {tab === 'watch' && (
+          <WatchPortalPage
+            cinemaMode={cinemaMode}
+            onToggleCinemaMode={() => setCinemaMode((v) => !v)}
           />
         )}
         {tab === 'layouts' && <LayoutsPage />}

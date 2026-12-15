@@ -188,6 +188,11 @@ func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	var sharedTuner any
+	if s.xcSrv != nil {
+		sharedTuner = s.xcSrv.MultiplexerSnapshot()
+	}
+
 	writeJSON(w, http.StatusOK, map[string]any{
 		"server_time": time.Now().UTC(),
 		"metrics": map[string]any{
@@ -208,6 +213,7 @@ func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request) {
 			"active_xc_connections": totalActiveConns,
 		},
 		"active_connections": activeConnsList,
+		"shared_tuner":       sharedTuner,
 		"recent_jobs":        recentJobs,
 		"ai_settings":        aiSummary,
 	})

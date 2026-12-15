@@ -85,6 +85,11 @@ func main() {
 
 	xcSrv := xc.NewServer(pool, cfg.RedisURL, cipher, exportSvc, cfg.PublicBaseURL)
 	xcSrv.SetMetadataService(metadataSvc)
+	// Apply saved runtime PUBLIC_BASE_URL override from TV Setup Helper if configured
+	var savedPublicURL string
+	if err := pool.QueryRow(ctx, `SELECT COALESCE(public_base_url, '') FROM studio_settings WHERE id = 1`).Scan(&savedPublicURL); err == nil && savedPublicURL != "" {
+		xcSrv.SetPublicBaseURL(savedPublicURL)
+	}
 	defer xcSrv.Close()
 
 	workerEng, err := worker.NewEngine(

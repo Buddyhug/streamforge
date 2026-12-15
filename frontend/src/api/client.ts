@@ -49,8 +49,12 @@ import type {
   SubtitleSettings,
   SubtitleTrack,
   SyncJob,
+  TVSetupInfo,
   UserInfo,
   VODMovieItem,
+  WatchCatalog,
+  WatchSeason,
+  WatchSeriesItem,
 } from '../types/api';
 
 const TOKEN_KEY = 'streamforge_jwt';
@@ -948,4 +952,46 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
+
+  // TV Setup, QR Codes, Live Base URL & Shared-Tuner Telemetry
+  getTVSetup: () => request<TVSetupInfo>('/api/v1/tv-setup'),
+  updatePublicBaseURL: (publicBaseURL: string) =>
+    request<{ public_base_url: string; message: string }>('/api/v1/tv-setup/base-url', {
+      method: 'PUT',
+      body: JSON.stringify({ public_base_url: publicBaseURL }),
+    }),
+
+  // Dedicated Full-Screen Watch Portal (Live TV, VOD Movies, TV Series)
+  getWatchCatalog: () => request<WatchCatalog>('/api/v1/watch/catalog'),
+  getWatchCategories: (sourceId: string) =>
+    request<{
+      vod_categories: Array<{ category_id: string; category_name: string }>;
+      series_categories: Array<{ category_id: string; category_name: string }>;
+    }>(`/api/v1/watch/sources/${sourceId}/categories`),
+  listWatchMovies: (sourceId: string, opts: { q?: string; categoryId?: string } = {}) => {
+    const sp = new URLSearchParams();
+    if (opts.q) sp.set('q', opts.q);
+    if (opts.categoryId) sp.set('category_id', opts.categoryId);
+    const qs = sp.toString();
+    return request<{ movies: Array<VODMovieItem & { imdb_rating?: number; overview?: string }>; total: number }>(
+      `/api/v1/watch/sources/${sourceId}/movies${qs ? `?${qs}` : ''}`,
+    );
+  },
+  listWatchSeries: (sourceId: string, opts: { q?: string; categoryId?: string } = {}) => {
+    const sp = new URLSearchParams();
+    if (opts.q) sp.set('q', opts.q);
+    if (opts.categoryId) sp.set('category_id', opts.categoryId);
+    const qs = sp.toString();
+    return request<{ series: WatchSeriesItem[]; total: number }>(
+      `/api/v1/watch/sources/${sourceId}/series${qs ? `?${qs}` : ''}`,
+    );
+  },
+  getWatchSeriesInfo: (sourceId: string, seriesId: string) =>
+    request<{ info: Record<string, unknown>; seasons: WatchSeason[] }>(
+      `/api/v1/watch/sources/${sourceId}/series/${encodeURIComponent(seriesId)}`,
+    ),
+  playWatchVOD: (sourceId: string, mediaType: 'movie' | 'series', itemId: string, ext = 'mp4') =>
+    request<{ stream_url: string; is_hls: boolean; subtitles: SubtitleTrack[] }>(
+      `/api/v1/watch/sources/${sourceId}/play/${mediaType}/${encodeURIComponent(itemId)}?ext=${encodeURIComponent(ext)}`,
+    ),
 };

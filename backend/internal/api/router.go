@@ -183,6 +183,13 @@ func (s *Server) Router() http.Handler {
 			r.Post("/auth/change-password", s.handleChangePassword)
 			r.Post("/auth/rotate-xc-password", s.handleRotateXCPassword)
 			r.Get("/dashboard", s.handleDashboard)
+			r.Get("/tv-setup", s.handleGetTVSetup)
+			r.Get("/watch/catalog", s.handleWatchCatalog)
+			r.Get("/watch/sources/{sourceId}/categories", s.handleWatchCategories)
+			r.Get("/watch/sources/{sourceId}/movies", s.handleWatchListMovies)
+			r.Get("/watch/sources/{sourceId}/series", s.handleWatchListSeries)
+			r.Get("/watch/sources/{sourceId}/series/{seriesId}", s.handleWatchSeriesInfo)
+			r.Get("/watch/sources/{sourceId}/play/{mediaType}/{itemId}", s.handleWatchPlayVOD)
 			r.Get("/languages", s.handleListLanguages)
 			r.Get("/regions", s.handleListRegions)
 			r.Get("/layouts", s.handleListLayouts)
@@ -200,6 +207,8 @@ func (s *Server) Router() http.Handler {
 			// Administrative & Studio Management Routes (Admin Role Required)
 			r.Group(func(r chi.Router) {
 				r.Use(requireAdmin)
+
+				r.Put("/tv-setup/base-url", s.handleUpdatePublicBaseURL)
 
 				// Logos, Built-in Logo Pack Library & Custom Logo Pack Importer
 				r.Post("/logos/upload", s.handleUploadLogo)

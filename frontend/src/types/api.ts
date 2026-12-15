@@ -812,3 +812,64 @@ export interface RegionalGroupResult {
     kind: 'local' | 'regional_sports';
   }>;
 }
+
+export interface SharedTunerStreamInfo {
+  stream_key: string;
+  channel_name: string;
+  viewers: number;
+  bytes_relayed: number;
+  started_at: string;
+}
+
+export interface SharedTunerSnapshot {
+  active_tuners: number;
+  total_viewers: number;
+  connections_saved: number;
+  streams: SharedTunerStreamInfo[];
+}
+
+export interface TVSetupInfo {
+  public_base_url: string;
+  detected_lan_ips: string[];
+  xc_server_url: string;
+  xc_username: string;
+  xc_password: string;
+  m3u_url: string;
+  xmltv_url: string;
+  assigned_layout_name: string;
+  proxy_streams: boolean;
+  shared_tuner: SharedTunerSnapshot;
+  cloudflare_tunnel_configured: boolean;
+}
+
+export interface WatchCatalog {
+  layouts: Array<{ id: string; name: string; channel_count: number }>;
+  vod_sources: Array<{ id: string; name: string }>;
+}
+
+export interface WatchSeriesItem {
+  series_id: string;
+  name: string;
+  category_id: string;
+  cover: string;
+  plot?: string;
+  genre?: string;
+  rating?: string;
+  year?: string;
+  imdb_rating?: number;
+}
+
+export interface WatchEpisode {
+  id: string;
+  episode_num: number;
+  season: number;
+  title: string;
+  container_extension: string;
+  duration?: string;
+  plot?: string;
+}
+
+export interface WatchSeason {
+  season_num: number;
+  episodes: WatchEpisode[];
+}

@@ -32,6 +32,8 @@ type Server struct {
 	cipher        *crypto.Cipher
 	exportSvc     *export.Service
 	metadataSvc   *metadata.Service
+	multiplexer   *StreamMultiplexer
+	baseURLMu     sync.RWMutex
 	publicBaseURL string
 	httpClient    *http.Client
 
@@ -63,6 +65,7 @@ func NewServer(
 		redisClient:   rdb,
 		cipher:        cipher,
 		exportSvc:     exportSvc,
+		multiplexer:   NewStreamMultiplexer(),
 		publicBaseURL: strings.TrimRight(publicBaseURL, "/"),
 		httpClient:    &http.Client{Timeout: 30 * time.Second},
 		activeConns:   make(map[uuid.UUID]int),
@@ -117,11 +120,36 @@ func xcClientIP(r *http.Request) string {
 	return r.RemoteAddr
 }
 
-// Close releases optional Redis client connections.
+// Close releases optional Redis client connections and stops active shared tuners.
 func (s *Server) Close() {
+	if s.multiplexer != nil {
+		s.multiplexer.Close()
+	}
 	if s.redisClient != nil {
 		_ = s.redisClient.Close()
 	}
+}
+
+// GetPublicBaseURL returns the active public base URL used in XC server_info and M3U/EPG links.
+func (s *Server) GetPublicBaseURL() string {
+	s.baseURLMu.RLock()
+	defer s.baseURLMu.RUnlock()
+	return s.publicBaseURL
+}
+
+// SetPublicBaseURL updates the public base URL dynamically at runtime (e.g. from TV Setup Helper).
+func (s *Server) SetPublicBaseURL(u string) {
+	s.baseURLMu.Lock()
+	s.publicBaseURL = strings.TrimRight(strings.TrimSpace(u), "/")
+	s.baseURLMu.Unlock()
+}
+
+// MultiplexerSnapshot returns live shared-tuner stream stats (active upstream tuners vs. downstream viewers).
+func (s *Server) MultiplexerSnapshot() MultiplexerSnapshot {
+	if s.multiplexer == nil {
+		return MultiplexerSnapshot{}
+	}
+	return s.multiplexer.Snapshot()
 }
 
 // ActiveConnectionsSnapshot returns a safe copy of active proxied XC stream counts per user ID and the total.
@@ -276,7 +304,7 @@ func (s *Server) writeAuthAndServerInfo(w http.ResponseWriter, r *http.Request, 
 	proto := "http"
 	port := "80"
 	httpsPort := "443"
-	if parsed, err := url.Parse(s.publicBaseURL); err == nil && parsed.Host != "" {
+	if parsed, err := url.Parse(s.GetPublicBaseURL()); err == nil && parsed.Host != "" {
 		host = parsed.Hostname()
 		proto = parsed.Scheme
 		if parsed.Port() != "" {
@@ -446,8 +474,8 @@ func (s *Server) handleGetLiveStreams(w http.ResponseWriter, r *http.Request, u 
 		}
 		seqNum++
 
-		if strings.HasPrefix(logo, "/") && s.publicBaseURL != "" {
-			logo = s.publicBaseURL + logo
+		if strings.HasPrefix(logo, "/") && s.GetPublicBaseURL() != "" {
+			logo = s.GetPublicBaseURL() + logo
 		}
 
 		tvArchive := 0
@@ -708,6 +736,17 @@ func (s *Server) handleStreamPlayback(mediaType string) http.HandlerFunc {
 		defer s.releaseConnection(user.ID)
 
 		candidates := append([]string{upstreamURL}, backupURLs...)
+
+		// Shared-Tuner Multiplexer for live MPEG-TS / continuous streams (not HLS .m3u8 playlists):
+		// multiple TVs watching the same channel share a SINGLE upstream provider connection!
+		if mediaType == "live" && s.multiplexer != nil && !strings.Contains(strings.ToLower(upstreamURL), ".m3u8") {
+			chLabel := fmt.Sprintf("Channel #%d", numericID)
+			if err := s.multiplexer.ServeStream(w, r, chLabel, candidates); err != nil {
+				http.Error(w, "Upstream stream unavailable", http.StatusBadGateway)
+			}
+			return
+		}
+
 		var resp *http.Response
 		proxyClient := &http.Client{} // no overall timeout for live streams; governed by request context
 		for _, target := range candidates {
