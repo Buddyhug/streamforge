@@ -84,18 +84,22 @@ export function AlertsPage() {
 
   return (
     <div className="space-y-6">
-      <div>
-        <h2 className="text-2xl font-bold text-white flex items-center gap-2">
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+        <div className="mb-1 text-[10px] font-semibold uppercase tracking-[.16em] text-indigo-300">Operate / Notifications</div>
+        <h2 className="text-2xl font-bold tracking-tight text-white flex items-center gap-2">
           <Bell className="w-6 h-6 text-indigo-400" />
           Alerts &amp; Webhooks
         </h2>
         <p className="text-sm text-slate-400">
           Receive instant Discord, Telegram, or custom webhook alerts for failed syncs, dead channels, and cloud publishing. Secrets are encrypted at rest with AES-256-GCM.
         </p>
+        </div>
+        <div className="rounded-full border border-amber-400/15 bg-amber-400/[.06] px-3 py-1.5 text-xs text-amber-300">Actionable alerts</div>
       </div>
 
       {/* Add Webhook Form */}
-      <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-5 space-y-4">
+      <div className="app-panel p-5 space-y-4">
         <div className="flex flex-wrap gap-2">
           {(
             [

@@ -57,15 +57,19 @@ export function CloudSyncPage() {
 
   return (
     <div className="space-y-6">
-      <div>
-        <h2 className="text-2xl font-bold text-white">Scheduled Cloud Sync &amp; Background Jobs</h2>
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+        <div className="mb-1 text-[10px] font-semibold uppercase tracking-[.16em] text-indigo-300">Operate / Publishing</div>
+        <h2 className="text-2xl font-bold tracking-tight text-white">Scheduled Cloud Sync &amp; Background Jobs</h2>
         <p className="text-sm text-slate-400">
           Automatically build and overwrite trimmed M3U8 &amp; XMLTV files in Dropbox or Google Drive on a cron schedule while preserving static download URLs.
         </p>
+        </div>
+        <div className="rounded-full border border-sky-400/15 bg-sky-400/[.06] px-3 py-1.5 text-xs text-sky-300">Automated publishing</div>
       </div>
 
       {/* Connect OAuth2 Target */}
-      <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-4 space-y-3">
+      <div className="app-panel p-4 space-y-3">
         <div className="flex items-center justify-between">
           <h3 className="text-sm font-semibold text-white flex items-center gap-2">
             <Cloud className="w-4 h-4 text-sky-400" />
