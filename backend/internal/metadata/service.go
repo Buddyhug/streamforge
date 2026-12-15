@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"html"
 	"io"
 	"net/http"
 	"net/url"
@@ -1063,7 +1064,7 @@ func (s *Service) fetchTVMaze(ctx context.Context, p ParsedTitle) *MediaMetadata
 		Title:          show.Name,
 		ReleaseYear:    yr,
 		IMDbID:         strings.TrimSpace(show.Externals.IMDb),
-		Overview:       strings.TrimSpace(htmlStripRegex.ReplaceAllString(show.Summary, "")),
+		Overview:       strings.TrimSpace(html.UnescapeString(htmlStripRegex.ReplaceAllString(show.Summary, ""))),
 		PosterURL:      poster,
 		Genres:         show.Genres,
 		RuntimeMins:    show.Runtime,

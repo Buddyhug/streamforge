@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
+import { useVirtualizer } from '@tanstack/react-virtual';
 import {
   ChevronLeft,
   ChevronRight,
@@ -191,6 +192,13 @@ export function GuidePage() {
 
   const nowOffsetPx = ((nowTick - windowStartMs) / 60_000) * PIXELS_PER_MINUTE;
   const showNowLine = nowOffsetPx >= 0 && nowOffsetPx <= timelineWidth;
+
+  const rowVirtualizer = useVirtualizer({
+    count: filteredChannels.length,
+    getScrollElement: () => scrollRef.current,
+    estimateSize: () => 62,
+    overscan: 8,
+  });
 
   const scrollToNow = () => {
     if (!scrollRef.current) return;
@@ -521,7 +529,9 @@ export function GuidePage() {
                       style={{ left: `${nowOffsetPx}px` }}
                       className="absolute top-0 bottom-0 w-0.5 bg-rose-500 z-20"
                     >
-                      <span className="absolute -left-4 top-0.5 rounded bg-rose-600 px-1 py-0.2 text-[9px] font-bold text-white">
+                      <span
+                        className={`absolute ${nowOffsetPx < 24 ? 'left-0.5' : '-left-4'} top-0.5 rounded bg-rose-600 px-1 py-0.5 text-[9px] font-bold leading-none text-white`}
+                      >
                         NOW
                       </span>
                     </div>
@@ -529,8 +539,11 @@ export function GuidePage() {
                 </div>
               </div>
 
-              {/* Channel Rows */}
-              <div className="relative">
+              {/* Virtualized Channel Rows */}
+              <div
+                className="relative"
+                style={{ height: `${rowVirtualizer.getTotalSize()}px` }}
+              >
                 {/* Full-height Now vertical cursor */}
                 {showNowLine && (
                   <div
@@ -539,11 +552,17 @@ export function GuidePage() {
                   />
                 )}
 
-                {filteredChannels.map((ch) => (
+                {rowVirtualizer.getVirtualItems().map((vRow) => {
+                  const ch = filteredChannels[vRow.index];
+                  if (!ch) return null;
+                  return (
                   <div
                     key={ch.id}
-                    className="flex border-b border-slate-900 hover:bg-slate-900/30"
-                    style={{ height: '62px' }}
+                    className="flex border-b border-slate-900 hover:bg-slate-900/30 absolute left-0 right-0"
+                    style={{
+                      height: '62px',
+                      transform: `translateY(${vRow.start}px)`,
+                    }}
                   >
                     {/* Sticky Channel Column */}
                     <div
@@ -681,7 +700,8 @@ export function GuidePage() {
                       )}
                     </div>
                   </div>
-                ))}
+                  );
+                })}
               </div>
             </div>
           </div>
