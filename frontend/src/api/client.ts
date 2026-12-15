@@ -51,6 +51,7 @@ import type {
   SyncJob,
   TVSetupInfo,
   UserInfo,
+  SundayRoomDestination,
   VODMovieItem,
   WatchCatalog,
   WatchSeason,
@@ -959,6 +960,13 @@ export const api = {
     request<{ public_base_url: string; message: string }>('/api/v1/tv-setup/base-url', {
       method: 'PUT',
       body: JSON.stringify({ public_base_url: publicBaseURL }),
+  }),
+
+  listSundayRoomDestinations: () => request<SundayRoomDestination[]>('/api/v1/sundayroom/destinations'),
+  createSundayRoomDestination: (payload: { name: string; endpoint: string; credential: string }) =>
+    request<SundayRoomDestination>('/api/v1/sundayroom/destinations', {
+      method: 'POST',
+      body: JSON.stringify(payload),
     }),
 
   // Dedicated Full-Screen Watch Portal (Live TV, VOD Movies, TV Series)

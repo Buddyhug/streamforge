@@ -6,6 +6,16 @@ export interface UserInfo {
   xc_password?: string;
 }
 
+export interface SundayRoomDestination {
+  id: string;
+  name: string;
+  endpoint: string;
+  last_revision?: string;
+  last_status?: 'accepted' | 'rejected' | 'superseded';
+  last_message?: string;
+  last_published_at?: string;
+}
+
 export interface LoginResponse {
   token: string;
   expires_at: string;

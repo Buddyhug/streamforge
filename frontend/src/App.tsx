@@ -13,6 +13,7 @@ import {
   Menu,
   PlayCircle,
   Radio,
+  Send,
   Subtitles,
   Trophy,
   Tv,
@@ -30,6 +31,7 @@ const GuidePage = lazy(() => import('./pages/GuidePage').then((m) => ({ default:
 const UsersPage = lazy(() => import('./pages/UsersPage').then((m) => ({ default: m.UsersPage })));
 const CloudSyncPage = lazy(() => import('./pages/CloudSyncPage').then((m) => ({ default: m.CloudSyncPage })));
 const AlertsPage = lazy(() => import('./pages/AlertsPage').then((m) => ({ default: m.AlertsPage })));
+const SundayRoomPage = lazy(() => import('./pages/SundayRoomPage').then((m) => ({ default: m.SundayRoomPage })));
 const SettingsBackupsPage = lazy(() => import('./pages/SettingsBackupsPage').then((m) => ({ default: m.SettingsBackupsPage })));
 const SubtitlesPage = lazy(() => import('./pages/SubtitlesPage').then((m) => ({ default: m.SubtitlesPage })));
 const MetadataPage = lazy(() => import('./pages/MetadataPage').then((m) => ({ default: m.MetadataPage })));
@@ -37,7 +39,7 @@ const WatchPortalPage = lazy(() => import('./pages/WatchPortalPage').then((m) =>
 const AEDPage = lazy(() => import('./pages/AEDPage').then((m) => ({ default: m.AEDPage })));
 const AIEPGPage = lazy(() => import('./pages/AIEPGPage').then((m) => ({ default: m.AIEPGPage })));
 
-type Tab = 'dashboard' | 'watch' | 'layouts' | 'guide' | 'sources' | 'epg' | 'metadata' | 'subtitles' | 'ai' | 'aed' | 'cloud' | 'alerts' | 'backups' | 'users';
+type Tab = 'dashboard' | 'watch' | 'layouts' | 'guide' | 'sources' | 'epg' | 'metadata' | 'subtitles' | 'ai' | 'aed' | 'cloud' | 'alerts' | 'sundayroom' | 'backups' | 'users';
 
 export function App() {
   const [user, setUser] = useState<UserInfo | null>(null);
@@ -91,6 +93,7 @@ export function App() {
     { label: 'Operate', items: [
       { id: 'cloud', label: 'Cloud sync', icon: Cloud },
       { id: 'alerts', label: 'Alerts', icon: Bell },
+      { id: 'sundayroom', label: 'SundayRoom', icon: Send, adminOnly: true },
       { id: 'backups', label: 'Backups', icon: Archive },
       { id: 'users', label: 'Users & XC server', icon: Users, adminOnly: true },
     ] },
@@ -197,6 +200,7 @@ export function App() {
         {tab === 'aed' && <AEDPage />}
         {tab === 'cloud' && <CloudSyncPage />}
         {tab === 'alerts' && <AlertsPage />}
+        {tab === 'sundayroom' && <SundayRoomPage />}
         {tab === 'backups' && <SettingsBackupsPage />}
         {tab === 'users' && <UsersPage />}
         </Suspense>
