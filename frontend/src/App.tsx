@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
 import {
   Activity,
   Archive,
@@ -20,20 +20,20 @@ import {
 import { api, getStoredToken, setStoredToken } from './api/client';
 import type { UserInfo } from './types/api';
 import { LoginPage } from './pages/LoginPage';
-import { DashboardPage } from './pages/DashboardPage';
-import { SourcesPage } from './pages/SourcesPage';
-import { EPGPage } from './pages/EPGPage';
-import { LayoutsPage } from './pages/LayoutsPage';
-import { GuidePage } from './pages/GuidePage';
-import { UsersPage } from './pages/UsersPage';
-import { CloudSyncPage } from './pages/CloudSyncPage';
-import { AlertsPage } from './pages/AlertsPage';
-import { SettingsBackupsPage } from './pages/SettingsBackupsPage';
-import { SubtitlesPage } from './pages/SubtitlesPage';
-import { MetadataPage } from './pages/MetadataPage';
-import { WatchPortalPage } from './pages/WatchPortalPage';
-import { AEDPage } from './pages/AEDPage';
-import { AIEPGPage } from './pages/AIEPGPage';
+const DashboardPage = lazy(() => import('./pages/DashboardPage').then((m) => ({ default: m.DashboardPage })));
+const SourcesPage = lazy(() => import('./pages/SourcesPage').then((m) => ({ default: m.SourcesPage })));
+const EPGPage = lazy(() => import('./pages/EPGPage').then((m) => ({ default: m.EPGPage })));
+const LayoutsPage = lazy(() => import('./pages/LayoutsPage').then((m) => ({ default: m.LayoutsPage })));
+const GuidePage = lazy(() => import('./pages/GuidePage').then((m) => ({ default: m.GuidePage })));
+const UsersPage = lazy(() => import('./pages/UsersPage').then((m) => ({ default: m.UsersPage })));
+const CloudSyncPage = lazy(() => import('./pages/CloudSyncPage').then((m) => ({ default: m.CloudSyncPage })));
+const AlertsPage = lazy(() => import('./pages/AlertsPage').then((m) => ({ default: m.AlertsPage })));
+const SettingsBackupsPage = lazy(() => import('./pages/SettingsBackupsPage').then((m) => ({ default: m.SettingsBackupsPage })));
+const SubtitlesPage = lazy(() => import('./pages/SubtitlesPage').then((m) => ({ default: m.SubtitlesPage })));
+const MetadataPage = lazy(() => import('./pages/MetadataPage').then((m) => ({ default: m.MetadataPage })));
+const WatchPortalPage = lazy(() => import('./pages/WatchPortalPage').then((m) => ({ default: m.WatchPortalPage })));
+const AEDPage = lazy(() => import('./pages/AEDPage').then((m) => ({ default: m.AEDPage })));
+const AIEPGPage = lazy(() => import('./pages/AIEPGPage').then((m) => ({ default: m.AIEPGPage })));
 
 type Tab = 'dashboard' | 'watch' | 'layouts' | 'guide' | 'sources' | 'epg' | 'metadata' | 'subtitles' | 'ai' | 'aed' | 'cloud' | 'alerts' | 'backups' | 'users';
 
@@ -144,6 +144,7 @@ export function App() {
 
       {/* Main Content */}
       <main className="flex-1 p-6 overflow-auto">
+        <Suspense fallback={<div className="flex min-h-48 items-center justify-center text-sm text-slate-400">Loading workspace…</div>}>
         {tab === 'dashboard' && (
           <DashboardPage
             user={user}
@@ -169,6 +170,7 @@ export function App() {
         {tab === 'alerts' && <AlertsPage />}
         {tab === 'backups' && <SettingsBackupsPage />}
         {tab === 'users' && <UsersPage />}
+        </Suspense>
       </main>
     </div>
   );
