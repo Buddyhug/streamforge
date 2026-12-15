@@ -56,6 +56,41 @@ func (s *Server) handlePublishSundayRoomDestination(w http.ResponseWriter, r *ht
 	writeJSON(w, http.StatusOK, ack)
 }
 
+func manifestFromGuide(channels []guideChannelDTO, publishedAt time.Time) (sundayroom.Manifest, error) {
+	converted := make([]sundayroom.Channel, 0, len(channels))
+	for position, channel := range channels {
+		programs := make([]sundayroom.Program, 0, len(channel.Programmes))
+		for _, programme := range channel.Programmes {
+			programs = append(programs, sundayroom.Program{
+				ID: programmeID(programme.ID), Title: firstNonEmpty(programme.DisplayTitle, programme.Title),
+				Description: programme.Description, StartsAt: programme.StartTime, EndsAt: programme.StopTime,
+				Artwork: programme.IconURL,
+			})
+		}
+		name := firstNonEmpty(channel.CustomName, channel.EPGXMLTVIDValue(), "Unnamed channel")
+		converted = append(converted, sundayroom.Channel{ID: channel.ID.String(), Name: name, Logo: channel.LogoURL, Position: position + 1, Programs: programs})
+	}
+	return sundayroom.BuildManifest(publishedAt, converted)
+}
+
+func programmeID(id int64) string { return strconv.FormatInt(id, 10) }
+
+func firstNonEmpty(values ...string) string {
+	for _, value := range values {
+		if strings.TrimSpace(value) != "" {
+			return strings.TrimSpace(value)
+		}
+	}
+	return ""
+}
+
+func (c guideChannelDTO) EPGXMLTVIDValue() string {
+	if c.EPGXMLTVID != nil {
+		return *c.EPGXMLTVID
+	}
+	return ""
+}
+
 func (s *Server) handleListSundayRoomDestinations(w http.ResponseWriter, r *http.Request) {
 	if s.sundayroomSvc == nil {
 		writeError(w, http.StatusNotImplemented, "sundayroom_unconfigured", "SundayRoom publishing is not configured")
