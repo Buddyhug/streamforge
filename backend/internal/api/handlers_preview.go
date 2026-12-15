@@ -410,10 +410,17 @@ type HealthCheckItem struct {
 	HTTPCode          int       `json:"http_code"`
 	LatencyMs         int       `json:"latency_ms"`
 	Resolution        string    `json:"resolution"`
+	HeightPx          int       `json:"height_px,omitempty"`
+	BitrateKbps       int       `json:"bitrate_kbps,omitempty"`
+	FPS               float64   `json:"fps,omitempty"`
 	AutoHidden        bool      `json:"auto_hidden"`
 }
 
-var hlsResolutionRegex = regexp.MustCompile(`RESOLUTION=(\d+x\d+)`)
+var (
+	hlsResolutionRegex = regexp.MustCompile(`RESOLUTION=(\d+x\d+)`)
+	hlsBandwidthRegex  = regexp.MustCompile(`BANDWIDTH=(\d+)`)
+	hlsFrameRateRegex  = regexp.MustCompile(`FRAME-RATE=([0-9.]+)`)
+)
 
 // handleLayoutHealthCheck concurrently probes channels in a layout for reachability, latency,
 // and HLS resolution, persisting results to provider_channels and optionally hiding dead streams.
@@ -501,12 +508,25 @@ func (s *Server) handleLayoutHealthCheck(w http.ResponseWriter, r *http.Request)
 					resVal := item.Resolution
 					resPtr = &resVal
 				}
+				var brPtr *int
+				if item.BitrateKbps > 0 {
+					brVal := item.BitrateKbps
+					brPtr = &brVal
+				}
+				var fpsPtr *float64
+				if item.FPS > 0 {
+					fpsVal := item.FPS
+					fpsPtr = &fpsVal
+				}
 				_, _ = s.pool.Exec(r.Context(), `
 					UPDATE provider_channels
 					SET health_status = $2, health_http_code = $3, health_latency_ms = $4,
-					    health_resolution = COALESCE($5, health_resolution), health_checked_at = NOW()
+					    health_resolution = COALESCE($5, health_resolution),
+					    health_bitrate_kbps = COALESCE($6, health_bitrate_kbps),
+					    health_fps = COALESCE($7, health_fps),
+					    health_checked_at = NOW()
 					WHERE id = $1
-				`, t.pcID, item.Status, item.HTTPCode, item.LatencyMs, resPtr)
+				`, t.pcID, item.Status, item.HTTPCode, item.LatencyMs, resPtr, brPtr, fpsPtr)
 
 				if req.AutoHideOffline && item.Status == "offline" {
 					if _, err := s.pool.Exec(r.Context(), `
@@ -607,16 +627,38 @@ func probeStream(ctx context.Context, client *http.Client, lcID, pcID uuid.UUID,
 	sample := string(buf[:n])
 	if matches := hlsResolutionRegex.FindAllStringSubmatch(sample, -1); len(matches) > 0 {
 		// Pick the highest resolution variant reported in master HLS manifest.
-		bestW := 0
+		bestW, bestH := 0, 0
 		bestRes := ""
 		for _, m := range matches {
 			var w, h int
 			if _, err := fmt.Sscanf(m[1], "%dx%d", &w, &h); err == nil && w > bestW {
 				bestW = w
+				bestH = h
 				bestRes = m[1]
 			}
 		}
 		item.Resolution = labelResolution(bestRes)
+		item.HeightPx = bestH
+	}
+	if bMatches := hlsBandwidthRegex.FindAllStringSubmatch(sample, -1); len(bMatches) > 0 {
+		bestBps := 0
+		for _, m := range bMatches {
+			if bps, err := strconv.Atoi(m[1]); err == nil && bps > bestBps {
+				bestBps = bps
+			}
+		}
+		if bestBps > 0 {
+			item.BitrateKbps = bestBps / 1000
+		}
+	}
+	if fMatches := hlsFrameRateRegex.FindAllStringSubmatch(sample, -1); len(fMatches) > 0 {
+		bestFPS := 0.0
+		for _, m := range fMatches {
+			if f, err := strconv.ParseFloat(m[1], 64); err == nil && f > bestFPS {
+				bestFPS = f
+			}
+		}
+		item.FPS = bestFPS
 	}
 
 	if item.LatencyMs > 3000 {

@@ -698,3 +698,35 @@ export interface VODMovieItem {
   };
   subtitles: SubtitleTrack[];
 }
+
+export interface QualityCandidate {
+  layout_channel_id: string;
+  provider_channel_id: string;
+  custom_name: string;
+  source_name: string;
+  group_name: string;
+  status: 'online' | 'degraded' | 'unknown' | 'offline';
+  resolution: string;
+  height_px: number;
+  bitrate_kbps: number;
+  fps: number;
+  latency_ms: number;
+  quality_score: number;
+  outcome: 'keep' | 'backup_and_hide' | 'backup_and_delete' | 'hide' | 'delete';
+}
+
+export interface QualityCluster {
+  cluster_key: string;
+  winner: QualityCandidate;
+  demoted: QualityCandidate[];
+}
+
+export interface QualityDeduplicateResult {
+  dry_run: boolean;
+  probed_streams: number;
+  duplicate_clusters: number;
+  duplicates_affected: number;
+  backups_demoted: number;
+  offline_singles_hidden: number;
+  clusters: QualityCluster[];
+}

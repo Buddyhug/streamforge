@@ -208,6 +208,7 @@ func (s *Server) Router() http.Handler {
 			r.Post("/layouts/{id}/aed/run", s.handleRunLayoutAEDs)
 			r.Post("/layouts/{id}/logos/auto-match", s.handleAutoMatchLayoutLogos)
 			r.Post("/layouts/{id}/failover/auto-link", s.handleAutoLinkFailover)
+			r.Post("/layouts/{id}/quality/deduplicate", s.handleQualityDeduplicate)
 			r.Post("/layouts/{id}/health-check", s.handleLayoutHealthCheck)
 			r.Get("/layouts/{id}/guide", s.handleLayoutGuide)
 			r.Get("/layouts/{id}/guide/search", s.handleSearchLayoutGuide)

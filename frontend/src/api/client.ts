@@ -35,6 +35,7 @@ import type {
   ManagedUser,
   ProviderCategory,
   ProviderChannel,
+  QualityDeduplicateResult,
   Source,
   SourceSyncStats,
   StudioBackupFile,
@@ -842,4 +843,22 @@ export const api = {
     request<{ stream_url: string; is_hls: boolean; subtitles: SubtitleTrack[] }>(
       `/api/v1/sources/${sourceId}/vod/${encodeURIComponent(vodId)}/preview?ext=${encodeURIComponent(ext)}`,
     ),
+
+  // Best-Quality Stream Tester & Deduplicator
+  deduplicateBestQuality: (
+    layoutId: string,
+    payload: {
+      dry_run: boolean;
+      probe_streams: boolean;
+      group_id?: string | null;
+      action: 'hide' | 'delete';
+      demote_to_backups: boolean;
+      hide_offline_singles: boolean;
+      max_probes?: number;
+    },
+  ) =>
+    request<QualityDeduplicateResult>(`/api/v1/layouts/${layoutId}/quality/deduplicate`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
 };

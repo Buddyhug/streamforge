@@ -18,6 +18,7 @@ import {
 import { CSS } from '@dnd-kit/utilities';
 import {
   Activity,
+  Award,
   Copy,
   Download,
   Eye,
@@ -51,6 +52,7 @@ import { ChannelLogoModal } from '../components/epg/ChannelLogoModal';
 import { ChannelBackupModal } from '../components/epg/ChannelBackupModal';
 import { AutoFailoverModal } from '../components/epg/AutoFailoverModal';
 import { EPGHealthModal } from '../components/epg/EPGHealthModal';
+import { QualityDeduplicateModal } from '../components/epg/QualityDeduplicateModal';
 import { ChannelPlayerModal } from '../components/player/ChannelPlayerModal';
 
 interface SortableGroupItemProps {
@@ -391,6 +393,7 @@ export function LayoutsPage() {
   const [backupModalChannel, setBackupModalChannel] = useState<LayoutChannel | null>(null);
   const [showAutoFailover, setShowAutoFailover] = useState(false);
   const [showEPGHealth, setShowEPGHealth] = useState(false);
+  const [showQualityModal, setShowQualityModal] = useState(false);
   const [previewChannel, setPreviewChannel] = useState<LayoutChannel | null>(null);
   const [autoHideDead, setAutoHideDead] = useState(false);
   const [showDuplicateModal, setShowDuplicateModal] = useState(false);
@@ -847,6 +850,15 @@ export function LayoutsPage() {
             >
               <Shield className="w-3.5 h-3.5" />
               Auto-Failover
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowQualityModal(true)}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-amber-600/20 border border-amber-500/40 hover:bg-amber-600/30 px-3 py-2 text-xs font-medium text-amber-200"
+              title="Test duplicate streams for resolution, FPS, bitrate & status and keep only the highest quality"
+            >
+              <Award className="w-3.5 h-3.5" />
+              Best Quality
             </button>
             <button
               type="button"
@@ -1661,6 +1673,19 @@ export function LayoutsPage() {
             </div>
           </div>
         </div>
+      )}
+
+      {showQualityModal && activeLayout && (
+        <QualityDeduplicateModal
+          layoutId={activeLayout.id}
+          layoutName={activeLayout.name}
+          groupId={selectedGroupId}
+          onClose={() => setShowQualityModal(false)}
+          onApplied={(msg) => {
+            setStatusBanner(msg);
+            invalidateLayoutData();
+          }}
+        />
       )}
 
       {showEPGHealth && activeLayout && (
