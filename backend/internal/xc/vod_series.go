@@ -173,7 +173,7 @@ func (s *Server) handleVODSeriesPassthrough(w http.ResponseWriter, r *http.Reque
 
 	// Enrich VOD & Series responses with cached TMDB/IMDb/OMDb posters, ratings, plots & smart collections.
 	if s.metadataSvc != nil {
-		raw = s.enrichXCVODPayload(r.Context(), action, reqCategoryID, raw)
+		raw = s.enrichXCVODPayload(r.Context(), user.VODSourceID.String(), action, reqCategoryID, raw)
 	}
 
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
@@ -181,10 +181,20 @@ func (s *Server) handleVODSeriesPassthrough(w http.ResponseWriter, r *http.Reque
 	_, _ = w.Write(raw)
 }
 
-func (s *Server) enrichXCVODPayload(ctx context.Context, action, reqCategoryID string, raw []byte) []byte {
+func (s *Server) enrichXCVODPayload(ctx context.Context, sourceID, action, reqCategoryID string, raw []byte) []byte {
 	enableEnrich, enableSmartCols, minIMDb := s.metadataSvc.XCConfig(ctx)
 	if !enableEnrich && !enableSmartCols && minIMDb <= 0 {
 		return raw
+	}
+
+	// Serve pre-enriched list JSON directly from Redis when available (avoids re-marshaling 20k+ items).
+	var enrichedCacheKey string
+	if s.redisClient != nil && (action == "get_vod_streams" || action == "get_series") {
+		enrichedCacheKey = fmt.Sprintf("xc:vod:enriched:%s:%s:%s:%t:%t:%.1f",
+			sourceID, action, reqCategoryID, enableEnrich, enableSmartCols, minIMDb)
+		if cached, err := s.redisClient.Get(ctx, enrichedCacheKey).Bytes(); err == nil && len(cached) > 0 {
+			return cached
+		}
 	}
 
 	switch action {
@@ -270,6 +280,9 @@ func (s *Server) enrichXCVODPayload(ctx context.Context, action, reqCategoryID s
 		out, err := json.Marshal(filtered)
 		if err != nil {
 			return raw
+		}
+		if enrichedCacheKey != "" && s.redisClient != nil {
+			_ = s.redisClient.Set(ctx, enrichedCacheKey, out, 10*time.Minute).Err()
 		}
 		return out
 

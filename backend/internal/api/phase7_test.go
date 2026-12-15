@@ -48,6 +48,7 @@ func TestPhase7AlertsLogoLibraryAndCatchup(t *testing.T) {
 	notifySvc := notify.NewService(pool, cipher)
 
 	srv := NewServer(pool, cipher, authSvc, nil, nil, nil, nil, layoutSvc, exportSvc, nil, nil, nil, nil, t.TempDir(), t.TempDir())
+	srv.SetAllowPrivateProxy(true)
 	srv.SetNotifier(notifySvc)
 	router := srv.Router()
 

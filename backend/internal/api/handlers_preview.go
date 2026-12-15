@@ -277,6 +277,10 @@ func (s *Server) handleSignedStreamProxy(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	targetURL := sigPayload.URL
+	if _, err := validateExternalURL(targetURL, s.allowPrivateProxy); err != nil {
+		writeError(w, http.StatusForbidden, "forbidden_host", "stream proxy target host is not allowed")
+		return
+	}
 
 	upReq, err := http.NewRequestWithContext(r.Context(), http.MethodGet, targetURL, nil)
 	if err != nil {
@@ -288,7 +292,10 @@ func (s *Server) handleSignedStreamProxy(w http.ResponseWriter, r *http.Request)
 		upReq.Header.Set("Range", rng)
 	}
 
-	client := &http.Client{}
+	client := s.streamProxyClient
+	if client == nil {
+		client = newSSRFSafeHTTPClient(0, s.allowPrivateProxy)
+	}
 	resp, err := client.Do(upReq)
 	if err != nil {
 		writeError(w, http.StatusBadGateway, "upstream_error", "failed to reach upstream stream")
@@ -359,6 +366,9 @@ func (s *Server) handleSignedStreamProxy(w http.ResponseWriter, r *http.Request)
 						return m
 					}
 					resolved := resolveRelURL(baseParsed, sub[1])
+					if _, uErr := validateExternalURL(resolved, s.allowPrivateProxy); uErr != nil {
+						return m
+					}
 					if signed, err := s.signStreamProxyURL(resolved); err == nil {
 						return fmt.Sprintf(`URI="%s"`, signed)
 					}
@@ -369,10 +379,12 @@ func (s *Server) handleSignedStreamProxy(w http.ResponseWriter, r *http.Request)
 				continue
 			}
 			resolved := resolveRelURL(baseParsed, trimmed)
-			if signed, err := s.signStreamProxyURL(resolved); err == nil {
-				out.WriteString(signed)
-			} else {
-				out.WriteString(resolved)
+			if _, uErr := validateExternalURL(resolved, s.allowPrivateProxy); uErr == nil {
+				if signed, err := s.signStreamProxyURL(resolved); err == nil {
+					out.WriteString(signed)
+				} else {
+					out.WriteString(resolved)
+				}
 			}
 			out.WriteByte('\n')
 		}

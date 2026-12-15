@@ -1,11 +1,14 @@
 package api
 
 import (
+	"crypto/rand"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
@@ -19,6 +22,8 @@ type oauthState struct {
 	M3UFilename      string     `json:"m3u_filename"`
 	EPGFilename      string     `json:"epg_filename"`
 	CronSchedule     string     `json:"cron_schedule"`
+	Nonce            string     `json:"nonce"`
+	ExpiresAt        int64      `json:"expires_at"`
 }
 
 func (s *Server) handleCloudOAuthStart(w http.ResponseWriter, r *http.Request) {
@@ -35,6 +40,9 @@ func (s *Server) handleCloudOAuthStart(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	nonceBytes := make([]byte, 16)
+	_, _ = rand.Read(nonceBytes)
+
 	st := oauthState{
 		LayoutID:         layoutID,
 		UserID:           userID,
@@ -42,6 +50,8 @@ func (s *Server) handleCloudOAuthStart(w http.ResponseWriter, r *http.Request) {
 		M3UFilename:      r.URL.Query().Get("m3u_filename"),
 		EPGFilename:      r.URL.Query().Get("epg_filename"),
 		CronSchedule:     r.URL.Query().Get("cron_schedule"),
+		Nonce:            hex.EncodeToString(nonceBytes),
+		ExpiresAt:        time.Now().UTC().Add(15 * time.Minute).Unix(),
 	}
 	rawState, _ := json.Marshal(st)
 	encState, err := s.cipher.Encrypt(rawState)
@@ -81,6 +91,14 @@ func (s *Server) handleCloudOAuthCallback(w http.ResponseWriter, r *http.Request
 	var st oauthState
 	if err := json.Unmarshal(rawState, &st); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_state", "failed to decode oauth state")
+		return
+	}
+	if st.ExpiresAt == 0 || time.Now().UTC().Unix() > st.ExpiresAt {
+		writeError(w, http.StatusBadRequest, "expired_state", "oauth state has expired; please restart authorization")
+		return
+	}
+	if s.oauthNonces != nil && !s.oauthNonces.Consume(st.Nonce, 20*time.Minute) {
+		writeError(w, http.StatusBadRequest, "replayed_state", "oauth state has already been used")
 		return
 	}
 

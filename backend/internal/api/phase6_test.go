@@ -49,6 +49,7 @@ func TestPhase6PreviewHealthGuideDashboardAndSecurity(t *testing.T) {
 	defer xcSrv.Close()
 
 	srv := NewServer(pool, cipher, authSvc, nil, nil, nil, nil, layoutSvc, exportSvc, nil, nil, nil, xcSrv, t.TempDir(), t.TempDir())
+	srv.SetAllowPrivateProxy(true)
 	router := srv.Router()
 
 	// 1. Create isolated test user

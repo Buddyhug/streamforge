@@ -462,8 +462,21 @@ func (s *Server) handleExportLayoutM3U(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid_id", "invalid layout id")
 		return
 	}
+	claims := claimsFromContext(r.Context())
 	var userID *uuid.UUID
-	if rawUID := strings.TrimSpace(r.URL.Query().Get("user_id")); rawUID != "" {
+	if claims != nil && claims.Role != "admin" {
+		// Non-admin users may only export layouts assigned to them, strictly using their own credentials.
+		var assigned bool
+		_ = s.pool.QueryRow(r.Context(), `
+			SELECT EXISTS(SELECT 1 FROM user_layouts WHERE user_id = $1 AND layout_id = $2)
+		`, claims.UserID, layoutID).Scan(&assigned)
+		if !assigned {
+			writeError(w, http.StatusForbidden, "forbidden", "you are not assigned to this layout")
+			return
+		}
+		uid := claims.UserID
+		userID = &uid
+	} else if rawUID := strings.TrimSpace(r.URL.Query().Get("user_id")); rawUID != "" {
 		parsed, err := uuid.Parse(rawUID)
 		if err != nil {
 			writeError(w, http.StatusBadRequest, "invalid_id", "invalid user_id")
@@ -484,6 +497,17 @@ func (s *Server) handleExportLayoutXMLTV(useGzip bool) http.HandlerFunc {
 		if err != nil {
 			writeError(w, http.StatusBadRequest, "invalid_id", "invalid layout id")
 			return
+		}
+		claims := claimsFromContext(r.Context())
+		if claims != nil && claims.Role != "admin" {
+			var assigned bool
+			_ = s.pool.QueryRow(r.Context(), `
+				SELECT EXISTS(SELECT 1 FROM user_layouts WHERE user_id = $1 AND layout_id = $2)
+			`, claims.UserID, layoutID).Scan(&assigned)
+			if !assigned {
+				writeError(w, http.StatusForbidden, "forbidden", "you are not assigned to this layout")
+				return
+			}
 		}
 		if useGzip {
 			w.Header().Set("Content-Type", "application/gzip")

@@ -19,9 +19,11 @@ func authMiddleware(authSvc *auth.Service) func(http.Handler) http.Handler {
 			token := ""
 			if strings.HasPrefix(raw, "Bearer ") {
 				token = strings.TrimSpace(strings.TrimPrefix(raw, "Bearer "))
-			} else if qTok := strings.TrimSpace(r.URL.Query().Get("token")); qTok != "" {
-				// Allow token query parameter on file download endpoints (e.g., direct browser download).
-				token = qTok
+			} else if isDownloadQueryTokenPath(r.URL.Path) {
+				// Allow ?token= query parameter ONLY on direct browser file download endpoints.
+				if qTok := strings.TrimSpace(r.URL.Query().Get("token")); qTok != "" {
+					token = qTok
+				}
 			}
 			if token == "" {
 				writeError(w, http.StatusUnauthorized, "unauthorized", "missing bearer token")
@@ -38,6 +40,14 @@ func authMiddleware(authSvc *auth.Service) func(http.Handler) http.Handler {
 			next.ServeHTTP(w, r.WithContext(ctx))
 		})
 	}
+}
+
+func isDownloadQueryTokenPath(p string) bool {
+	return strings.HasSuffix(p, "/export/m3u") ||
+		strings.HasSuffix(p, "/export/xmltv") ||
+		strings.HasSuffix(p, "/export/xmltv.gz") ||
+		strings.HasSuffix(p, "/backup") ||
+		strings.HasSuffix(p, "/download")
 }
 
 func claimsFromContext(ctx context.Context) *auth.Claims {

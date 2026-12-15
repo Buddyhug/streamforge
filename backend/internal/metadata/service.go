@@ -1077,6 +1077,7 @@ func (s *Service) fetchITunesMovie(ctx context.Context, p ParsedTitle) *MediaMet
 	q := url.Values{}
 	q.Set("term", p.CleanTitle)
 	q.Set("media", "movie")
+	q.Set("country", "US")
 	q.Set("limit", "5")
 	reqURL := fmt.Sprintf("%s/search?%s", s.itunesBaseURL, q.Encode())
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, reqURL, nil)

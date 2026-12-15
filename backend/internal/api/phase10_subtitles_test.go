@@ -89,6 +89,7 @@ func TestPhase10SubtitlesFinderHLSInjectionAndAITranslate(t *testing.T) {
 	subSvc.SetProviderBaseURLs(mockOSSrv.URL, mockOSSrv.URL)
 
 	srv := NewServer(pool, cipher, authSvc, nil, nil, nil, nil, layoutSvc, exportSvc, nil, nil, nil, nil, exportsDir, t.TempDir())
+	srv.SetAllowPrivateProxy(true)
 	srv.SetSubtitlesService(subSvc)
 	router := srv.Router()
 

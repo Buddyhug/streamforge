@@ -8,7 +8,7 @@ services:
       POSTGRES_USER: ${POSTGRES_USER:-streamforge}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-changeme_db_password}
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
@@ -22,7 +22,7 @@ services:
     container_name: streamforge-redis
     restart: unless-stopped
     ports:
-      - "6379:6379"
+      - "127.0.0.1:6379:6379"
     volumes:
       - redisdata:/data
     healthcheck:
@@ -49,6 +49,12 @@ services:
     volumes:
       - ./data/exports:/app/data/exports
       - ./data/logos:/app/data/logos
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/healthz"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
 
   frontend:
     build:

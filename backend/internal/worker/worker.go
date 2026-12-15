@@ -62,6 +62,7 @@ type Engine struct {
 	notifier            Notifier
 	epgSyncIntervalMins int
 	aedSyncIntervalMins int
+	lastEPGPrune        time.Time
 	client              *asynq.Client
 	server              *asynq.Server
 	mux                 *asynq.ServeMux
@@ -418,6 +419,28 @@ func (e *Engine) RunScheduledTick(ctx context.Context, now time.Time) {
 	e.scheduleDueEPGSources(ctx, now)
 	e.scheduleDueAEDLayouts(ctx, now)
 	e.scheduleDueCloudTargets(ctx, now)
+	e.pruneExpiredEPGIfDue(ctx, now)
+}
+
+// pruneExpiredEPGIfDue deletes stale non-AED programmes older than 3 days once every 6 hours
+// to keep epg_programmes compact and queries fast.
+func (e *Engine) pruneExpiredEPGIfDue(ctx context.Context, now time.Time) {
+	if !e.lastEPGPrune.IsZero() && now.Sub(e.lastEPGPrune) < 6*time.Hour {
+		return
+	}
+	e.lastEPGPrune = now
+	cutoff := now.AddDate(0, 0, -3)
+	tag, err := e.pool.Exec(ctx, `
+		DELETE FROM epg_programmes
+		WHERE stop_time < $1 AND is_aed_generated = FALSE
+	`, cutoff)
+	if err != nil {
+		slog.Warn("pruneExpiredEPGIfDue failed", "error", err)
+		return
+	}
+	if tag.RowsAffected() > 0 {
+		slog.Info("pruned expired epg programmes", "rows_deleted", tag.RowsAffected())
+	}
 }
 
 // runSchedulerLoop wakes once per minute to enqueue due source, EPG, AED, and cloud sync jobs.

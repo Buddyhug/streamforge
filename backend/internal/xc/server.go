@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -34,8 +35,10 @@ type Server struct {
 	publicBaseURL string
 	httpClient    *http.Client
 
-	connMu      sync.Mutex
-	activeConns map[uuid.UUID]int
+	connMu       sync.Mutex
+	activeConns  map[uuid.UUID]int
+	authFailMu   sync.Mutex
+	authFailures map[string][]time.Time
 }
 
 // SetMetadataService attaches the optional TMDB/IMDb/OMDb metadata enrichment service for VOD & Series.
@@ -63,7 +66,55 @@ func NewServer(
 		publicBaseURL: strings.TrimRight(publicBaseURL, "/"),
 		httpClient:    &http.Client{Timeout: 30 * time.Second},
 		activeConns:   make(map[uuid.UUID]int),
+		authFailures:  make(map[string][]time.Time),
 	}
+}
+
+func (s *Server) checkXCRateLimit(r *http.Request) bool {
+	ip := xcClientIP(r)
+	s.authFailMu.Lock()
+	defer s.authFailMu.Unlock()
+	cutoff := time.Now().Add(-5 * time.Minute)
+	list := s.authFailures[ip]
+	kept := list[:0]
+	for _, ts := range list {
+		if ts.After(cutoff) {
+			kept = append(kept, ts)
+		}
+	}
+	if len(kept) == 0 {
+		delete(s.authFailures, ip)
+		return true
+	}
+	s.authFailures[ip] = kept
+	return len(kept) < 30
+}
+
+func (s *Server) recordXCAuthFailure(r *http.Request) {
+	ip := xcClientIP(r)
+	s.authFailMu.Lock()
+	defer s.authFailMu.Unlock()
+	cutoff := time.Now().Add(-5 * time.Minute)
+	list := s.authFailures[ip]
+	kept := list[:0]
+	for _, ts := range list {
+		if ts.After(cutoff) {
+			kept = append(kept, ts)
+		}
+	}
+	s.authFailures[ip] = append(kept, time.Now())
+}
+
+func xcClientIP(r *http.Request) string {
+	if xff := strings.TrimSpace(r.Header.Get("X-Forwarded-For")); xff != "" {
+		if ip := strings.TrimSpace(strings.Split(xff, ",")[0]); ip != "" {
+			return ip
+		}
+	}
+	if host, _, err := net.SplitHostPort(strings.TrimSpace(r.RemoteAddr)); err == nil && host != "" {
+		return host
+	}
+	return r.RemoteAddr
 }
 
 // Close releases optional Redis client connections.
@@ -169,12 +220,20 @@ func (s *Server) authenticate(ctx context.Context, username, password string) (*
 }
 
 func (s *Server) handlePlayerAPI(w http.ResponseWriter, r *http.Request) {
+	if !s.checkXCRateLimit(r) {
+		w.Header().Set("Retry-After", "300")
+		writeXCJSON(w, http.StatusTooManyRequests, map[string]any{
+			"user_info": map[string]any{"auth": 0, "message": "Too many failed login attempts"},
+		})
+		return
+	}
 	username := strings.TrimSpace(r.FormValue("username"))
 	password := strings.TrimSpace(r.FormValue("password"))
 	action := strings.TrimSpace(r.FormValue("action"))
 
 	user, ok := s.authenticate(r.Context(), username, password)
 	if !ok {
+		s.recordXCAuthFailure(r)
 		writeXCJSON(w, http.StatusOK, map[string]any{
 			"user_info": map[string]any{
 				"auth": 0,
@@ -457,19 +516,31 @@ func (s *Server) handleGetEPGTable(w http.ResponseWriter, r *http.Request, u *xc
 	}
 
 	var epgChannelID *uuid.UUID
+	var fallbackEPGChannelID *uuid.UUID
 	var xmltvID string
 	var offsetMin int
+	var fmtCfgRaw []byte
 	err = s.pool.QueryRow(r.Context(), `
-		SELECT lc.epg_channel_id, COALESCE(ec.xmltv_id, ''), lc.epg_time_offset_min
+		SELECT
+			lc.epg_channel_id,
+			lc.fallback_epg_channel_id,
+			COALESCE(ec.xmltv_id, fec.xmltv_id, ''),
+			lc.epg_time_offset_min,
+			COALESCE(l.epg_format_config, '{}'::jsonb)
 		FROM layout_channels lc
+		JOIN layouts l ON l.id = lc.layout_id
 		LEFT JOIN epg_channels ec ON ec.id = lc.epg_channel_id
+		LEFT JOIN epg_channels fec ON fec.id = lc.fallback_epg_channel_id
 		WHERE lc.layout_id = $1 AND lc.xc_stream_id = $2
 		LIMIT 1
-	`, *u.LayoutID, streamID).Scan(&epgChannelID, &xmltvID, &offsetMin)
-	if err != nil || epgChannelID == nil {
+	`, *u.LayoutID, streamID).Scan(&epgChannelID, &fallbackEPGChannelID, &xmltvID, &offsetMin, &fmtCfgRaw)
+	if err != nil || (epgChannelID == nil && fallbackEPGChannelID == nil) {
 		writeXCJSON(w, http.StatusOK, map[string]any{"epg_listings": []xcEPGListing{}})
 		return
 	}
+
+	var fmtCfg export.EPGFormatConfig
+	_ = json.Unmarshal(fmtCfgRaw, &fmtCfg)
 
 	now := time.Now().UTC()
 	var timeFilter time.Time
@@ -479,53 +550,69 @@ func (s *Server) handleGetEPGTable(w http.ResponseWriter, r *http.Request, u *xc
 		timeFilter = now.Add(-24 * time.Hour)
 	}
 
-	rows, err := s.pool.Query(r.Context(), `
-		SELECT id, start_time, stop_time, title, COALESCE(description, '')
-		FROM epg_programmes
-		WHERE epg_channel_id = $1 AND stop_time >= $2
-		ORDER BY start_time ASC
-		LIMIT $3
-	`, *epgChannelID, timeFilter, limit)
-	if err != nil {
-		writeXCJSON(w, http.StatusOK, map[string]any{"epg_listings": []xcEPGListing{}})
-		return
+	queryProgs := func(targetID uuid.UUID) []xcEPGListing {
+		rows, qErr := s.pool.Query(r.Context(), `
+			SELECT id, start_time, stop_time, title, COALESCE(sub_title, ''), COALESCE(description, ''),
+			       COALESCE(category, ''), COALESCE(episode_num, ''), COALESCE(rating, ''), is_live, is_new
+			FROM epg_programmes
+			WHERE epg_channel_id = $1 AND stop_time >= $2
+			ORDER BY start_time ASC
+			LIMIT $3
+		`, targetID, timeFilter, limit)
+		if qErr != nil {
+			return nil
+		}
+		defer rows.Close()
+
+		out := make([]xcEPGListing, 0)
+		for rows.Next() {
+			var (
+				id  int64
+				row export.XMLTVProgrammeRow
+			)
+			if err := rows.Scan(
+				&id, &row.StartTime, &row.StopTime, &row.Title, &row.SubTitle, &row.Description,
+				&row.Category, &row.EpisodeNum, &row.Rating, &row.IsLive, &row.IsNew,
+			); err != nil {
+				continue
+			}
+			if offsetMin != 0 {
+				delta := time.Duration(offsetMin) * time.Minute
+				row.StartTime = row.StartTime.Add(delta)
+				row.StopTime = row.StopTime.Add(delta)
+			}
+			line1, line2 := export.FormatProgrammeLines(row, fmtCfg)
+			displayTitle := line1
+			if line2 != "" {
+				displayTitle = line1 + "\n" + line2
+			}
+			nowPlaying := 0
+			if !now.Before(row.StartTime) && now.Before(row.StopTime) {
+				nowPlaying = 1
+			}
+			out = append(out, xcEPGListing{
+				ID:             strconv.FormatInt(id, 10),
+				EPGID:          xmltvID,
+				Title:          base64.StdEncoding.EncodeToString([]byte(displayTitle)),
+				Lang:           "en",
+				Start:          row.StartTime.UTC().Format("2006-01-02 15:04:05"),
+				End:            row.StopTime.UTC().Format("2006-01-02 15:04:05"),
+				Description:    base64.StdEncoding.EncodeToString([]byte(row.Description)),
+				ChannelID:      xmltvID,
+				StartTimestamp: strconv.FormatInt(row.StartTime.UTC().Unix(), 10),
+				StopTimestamp:  strconv.FormatInt(row.StopTime.UTC().Unix(), 10),
+				NowPlaying:     nowPlaying,
+			})
+		}
+		return out
 	}
-	defer rows.Close()
 
 	listings := make([]xcEPGListing, 0)
-	for rows.Next() {
-		var (
-			id    int64
-			start time.Time
-			stop  time.Time
-			title string
-			desc  string
-		)
-		if err := rows.Scan(&id, &start, &stop, &title, &desc); err != nil {
-			continue
-		}
-		if offsetMin != 0 {
-			delta := time.Duration(offsetMin) * time.Minute
-			start = start.Add(delta)
-			stop = stop.Add(delta)
-		}
-		nowPlaying := 0
-		if !now.Before(start) && now.Before(stop) {
-			nowPlaying = 1
-		}
-		listings = append(listings, xcEPGListing{
-			ID:             strconv.FormatInt(id, 10),
-			EPGID:          xmltvID,
-			Title:          base64.StdEncoding.EncodeToString([]byte(title)),
-			Lang:           "en",
-			Start:          start.UTC().Format("2006-01-02 15:04:05"),
-			End:            stop.UTC().Format("2006-01-02 15:04:05"),
-			Description:    base64.StdEncoding.EncodeToString([]byte(desc)),
-			ChannelID:      xmltvID,
-			StartTimestamp: strconv.FormatInt(start.UTC().Unix(), 10),
-			StopTimestamp:  strconv.FormatInt(stop.UTC().Unix(), 10),
-			NowPlaying:     nowPlaying,
-		})
+	if epgChannelID != nil {
+		listings = queryProgs(*epgChannelID)
+	}
+	if len(listings) == 0 && fallbackEPGChannelID != nil {
+		listings = queryProgs(*fallbackEPGChannelID)
 	}
 
 	writeXCJSON(w, http.StatusOK, map[string]any{"epg_listings": listings})
@@ -660,14 +747,15 @@ func (s *Server) handleStreamPlayback(mediaType string) http.HandlerFunc {
 func (s *Server) resolveLiveStreamURL(ctx context.Context, user *xcUser, streamID int) (string, []string, error) {
 	var sourceID uuid.UUID
 	var urlEnc []byte
+	var primaryHealth string
 	var backupIDs []uuid.UUID
 	err := s.pool.QueryRow(ctx, `
-		SELECT pc.source_id, pc.stream_url_enc, lc.backup_channel_ids
+		SELECT pc.source_id, pc.stream_url_enc, COALESCE(pc.health_status, 'unknown'), lc.backup_channel_ids
 		FROM layout_channels lc
 		JOIN provider_channels pc ON pc.id = lc.provider_channel_id
 		WHERE lc.layout_id = $1 AND lc.xc_stream_id = $2
 		LIMIT 1
-	`, *user.LayoutID, streamID).Scan(&sourceID, &urlEnc, &backupIDs)
+	`, *user.LayoutID, streamID).Scan(&sourceID, &urlEnc, &primaryHealth, &backupIDs)
 	if err != nil {
 		return "", nil, err
 	}
@@ -680,15 +768,36 @@ func (s *Server) resolveLiveStreamURL(ctx context.Context, user *xcUser, streamI
 	rawURL = s.applyUserSourceCreds(ctx, user.ID, sourceID, rawURL)
 
 	backups := make([]string, 0, len(backupIDs))
+	healthyBackupIdx := -1
 	for _, bID := range backupIDs {
 		var bSrcID uuid.UUID
 		var bEnc []byte
-		if err := s.pool.QueryRow(ctx, `SELECT source_id, stream_url_enc FROM provider_channels WHERE id = $1`, bID).Scan(&bSrcID, &bEnc); err == nil {
+		var bHealth string
+		if err := s.pool.QueryRow(ctx, `SELECT source_id, stream_url_enc, COALESCE(health_status, 'unknown') FROM provider_channels WHERE id = $1 AND is_active = TRUE`, bID).Scan(&bSrcID, &bEnc, &bHealth); err == nil {
 			if bPlain, err := s.cipher.DecryptString(bEnc); err == nil {
-				backups = append(backups, s.applyUserSourceCreds(ctx, user.ID, bSrcID, bPlain))
+				resolved := s.applyUserSourceCreds(ctx, user.ID, bSrcID, bPlain)
+				if healthyBackupIdx == -1 && bHealth != "offline" {
+					healthyBackupIdx = len(backups)
+				}
+				backups = append(backups, resolved)
 			}
 		}
 	}
+
+	// Health-aware failover for HTTP 302 Redirect mode too: if the primary stream was probed offline
+	// and a healthy backup exists, promote the healthy backup to primary (keeping old primary as fallback).
+	if primaryHealth == "offline" && healthyBackupIdx >= 0 {
+		chosen := backups[healthyBackupIdx]
+		reordered := make([]string, 0, len(backups))
+		for i, b := range backups {
+			if i != healthyBackupIdx {
+				reordered = append(reordered, b)
+			}
+		}
+		reordered = append(reordered, rawURL)
+		return chosen, reordered, nil
+	}
+
 	return rawURL, backups, nil
 }
 

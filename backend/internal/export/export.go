@@ -236,7 +236,7 @@ func (s *Service) StreamLayoutXMLTV(ctx context.Context, layoutID uuid.UUID, w i
 	chRows, err := s.pool.Query(ctx, `
 		SELECT DISTINCT ON (ec.xmltv_id)
 			ec.id,
-			lc.fallback_epg_channel_id,
+			CASE WHEN lc.epg_channel_id IS NOT NULL THEN lc.fallback_epg_channel_id ELSE NULL END,
 			ec.xmltv_id,
 			lc.custom_name,
 			COALESCE(NULLIF(lc.custom_logo_url, ''), pc.tvg_logo, ec.icon_url, ''),
@@ -244,7 +244,7 @@ func (s *Service) StreamLayoutXMLTV(ctx context.Context, layoutID uuid.UUID, w i
 		FROM layout_channels lc
 		JOIN layout_groups lg ON lg.id = lc.layout_group_id
 		JOIN provider_channels pc ON pc.id = lc.provider_channel_id
-		JOIN epg_channels ec ON ec.id = lc.epg_channel_id
+		JOIN epg_channels ec ON ec.id = COALESCE(lc.epg_channel_id, lc.fallback_epg_channel_id)
 		WHERE lc.layout_id = $1
 		  AND lc.is_hidden = FALSE
 		  AND lg.is_hidden = FALSE
@@ -256,8 +256,6 @@ func (s *Service) StreamLayoutXMLTV(ctx context.Context, layoutID uuid.UUID, w i
 	}
 
 	epgChannels := make([]mappedEPGChannel, 0)
-	queryIDSet := make(map[uuid.UUID]struct{})
-
 	for chRows.Next() {
 		var m mappedEPGChannel
 		if err := chRows.Scan(&m.EPGChannelID, &m.FallbackEPGChannelID, &m.XMLTVID, &m.DisplayName, &m.IconURL, &m.OffsetMin); err != nil {
@@ -265,19 +263,10 @@ func (s *Service) StreamLayoutXMLTV(ctx context.Context, layoutID uuid.UUID, w i
 			return 0, 0, err
 		}
 		epgChannels = append(epgChannels, m)
-		queryIDSet[m.EPGChannelID] = struct{}{}
-		if m.FallbackEPGChannelID != nil {
-			queryIDSet[*m.FallbackEPGChannelID] = struct{}{}
-		}
 	}
 	chRows.Close()
 	if err := chRows.Err(); err != nil {
 		return 0, 0, err
-	}
-
-	epgIDs := make([]uuid.UUID, 0, len(queryIDSet))
-	for id := range queryIDSet {
-		epgIDs = append(epgIDs, id)
 	}
 
 	var targetWriter io.Writer = w
@@ -302,79 +291,105 @@ func (s *Service) StreamLayoutXMLTV(ctx context.Context, layoutID uuid.UUID, w i
 		}
 	}
 
+	// Stream programmes in bounded chunks of 50 channels at a time so peak RAM stays <2 MB
+	// even when exporting 10,000+ channels with 7 days of EPG data.
 	progCount := 0
-	if len(epgIDs) > 0 {
+	if len(epgChannels) > 0 {
 		now := time.Now().UTC()
 		winStart := now.AddDate(0, 0, -daysPast)
 		winStop := now.AddDate(0, 0, daysFuture)
 
-		pRows, err := s.pool.Query(ctx, `
-			SELECT
-				epg_channel_id, start_time, stop_time, title,
-				COALESCE(sub_title, ''), COALESCE(description, ''),
-				COALESCE(category, ''), COALESCE(episode_num, ''),
-				COALESCE(icon_url, ''), COALESCE(rating, ''),
-				is_live, is_new
-			FROM epg_programmes
-			WHERE epg_channel_id = ANY($1)
-			  AND stop_time >= $2
-			  AND start_time <= $3
-			ORDER BY epg_channel_id, start_time ASC
-		`, epgIDs, winStart, winStop)
-		if err != nil {
-			return len(epgChannels), 0, fmt.Errorf("querying trimmed epg programmes: %w", err)
-		}
-
-		progsByChan := make(map[uuid.UUID][]XMLTVProgrammeRow, len(epgIDs))
-		for pRows.Next() {
-			var (
-				chUUID uuid.UUID
-				p      XMLTVProgrammeRow
-			)
-			if err := pRows.Scan(
-				&chUUID, &p.StartTime, &p.StopTime, &p.Title,
-				&p.SubTitle, &p.Description, &p.Category, &p.EpisodeNum,
-				&p.IconURL, &p.Rating, &p.IsLive, &p.IsNew,
-			); err != nil {
-				pRows.Close()
-				return len(epgChannels), progCount, err
+		const chunkSize = 50
+		for startIdx := 0; startIdx < len(epgChannels); startIdx += chunkSize {
+			endIdx := startIdx + chunkSize
+			if endIdx > len(epgChannels) {
+				endIdx = len(epgChannels)
 			}
-			progsByChan[chUUID] = append(progsByChan[chUUID], p)
-		}
-		pRows.Close()
-		if err := pRows.Err(); err != nil {
-			return len(epgChannels), progCount, err
-		}
+			chunk := epgChannels[startIdx:endIdx]
 
-		for _, ch := range epgChannels {
-			delta := time.Duration(ch.OffsetMin) * time.Minute
-			shift := func(list []XMLTVProgrammeRow) []XMLTVProgrammeRow {
-				if len(list) == 0 {
-					return nil
+			idSet := make(map[uuid.UUID]struct{}, len(chunk)*2)
+			chunkIDs := make([]uuid.UUID, 0, len(chunk)*2)
+			for _, ch := range chunk {
+				if _, ok := idSet[ch.EPGChannelID]; !ok {
+					idSet[ch.EPGChannelID] = struct{}{}
+					chunkIDs = append(chunkIDs, ch.EPGChannelID)
 				}
-				out := make([]XMLTVProgrammeRow, len(list))
-				for i, p := range list {
-					p.ChannelXMLTVID = ch.XMLTVID
-					if delta != 0 {
-						p.StartTime = p.StartTime.Add(delta)
-						p.StopTime = p.StopTime.Add(delta)
+				if ch.FallbackEPGChannelID != nil {
+					if _, ok := idSet[*ch.FallbackEPGChannelID]; !ok {
+						idSet[*ch.FallbackEPGChannelID] = struct{}{}
+						chunkIDs = append(chunkIDs, *ch.FallbackEPGChannelID)
 					}
-					out[i] = p
 				}
-				return out
-			}
-			primary := shift(progsByChan[ch.EPGChannelID])
-			var fallback []XMLTVProgrammeRow
-			if ch.FallbackEPGChannelID != nil {
-				fallback = shift(progsByChan[*ch.FallbackEPGChannelID])
 			}
 
-			merged := MergeFallbackAndFillGaps(primary, fallback, ch.XMLTVID, winStart, winStop, fillGaps, gapFillerTitle)
-			for _, p := range merged {
-				if err := WriteXMLTVProgramme(bw, p, fmtCfg); err != nil {
+			pRows, err := s.pool.Query(ctx, `
+				SELECT
+					epg_channel_id, start_time, stop_time, title,
+					COALESCE(sub_title, ''), COALESCE(description, ''),
+					COALESCE(category, ''), COALESCE(episode_num, ''),
+					COALESCE(icon_url, ''), COALESCE(rating, ''),
+					is_live, is_new
+				FROM epg_programmes
+				WHERE epg_channel_id = ANY($1)
+				  AND stop_time >= $2
+				  AND start_time <= $3
+				ORDER BY epg_channel_id, start_time ASC
+			`, chunkIDs, winStart, winStop)
+			if err != nil {
+				return len(epgChannels), progCount, fmt.Errorf("querying trimmed epg programmes: %w", err)
+			}
+
+			progsByChan := make(map[uuid.UUID][]XMLTVProgrammeRow, len(chunkIDs))
+			for pRows.Next() {
+				var (
+					chUUID uuid.UUID
+					p      XMLTVProgrammeRow
+				)
+				if err := pRows.Scan(
+					&chUUID, &p.StartTime, &p.StopTime, &p.Title,
+					&p.SubTitle, &p.Description, &p.Category, &p.EpisodeNum,
+					&p.IconURL, &p.Rating, &p.IsLive, &p.IsNew,
+				); err != nil {
+					pRows.Close()
 					return len(epgChannels), progCount, err
 				}
-				progCount++
+				progsByChan[chUUID] = append(progsByChan[chUUID], p)
+			}
+			pRows.Close()
+			if err := pRows.Err(); err != nil {
+				return len(epgChannels), progCount, err
+			}
+
+			for _, ch := range chunk {
+				delta := time.Duration(ch.OffsetMin) * time.Minute
+				shift := func(list []XMLTVProgrammeRow) []XMLTVProgrammeRow {
+					if len(list) == 0 {
+						return nil
+					}
+					out := make([]XMLTVProgrammeRow, len(list))
+					for i, p := range list {
+						p.ChannelXMLTVID = ch.XMLTVID
+						if delta != 0 {
+							p.StartTime = p.StartTime.Add(delta)
+							p.StopTime = p.StopTime.Add(delta)
+						}
+						out[i] = p
+					}
+					return out
+				}
+				primary := shift(progsByChan[ch.EPGChannelID])
+				var fallback []XMLTVProgrammeRow
+				if ch.FallbackEPGChannelID != nil {
+					fallback = shift(progsByChan[*ch.FallbackEPGChannelID])
+				}
+
+				merged := MergeFallbackAndFillGaps(primary, fallback, ch.XMLTVID, winStart, winStop, fillGaps, gapFillerTitle)
+				for _, p := range merged {
+					if err := WriteXMLTVProgramme(bw, p, fmtCfg); err != nil {
+						return len(epgChannels), progCount, err
+					}
+					progCount++
+				}
 			}
 		}
 	}

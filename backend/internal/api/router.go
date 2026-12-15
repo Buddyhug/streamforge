@@ -3,6 +3,7 @@ package api
 import (
 	"errors"
 	"net/http"
+	"os"
 	"strings"
 	"time"
 
@@ -45,9 +46,21 @@ type Server struct {
 	metadataSvc   *metadata.Service
 	workerEng     *worker.Engine
 	xcSrv         *xc.Server
-	exportsDir    string
-	logosDir      string
-	tvmazeBaseURL string
+	exportsDir        string
+	logosDir          string
+	tvmazeBaseURL     string
+	allowPrivateProxy bool
+	logoProxyClient   *http.Client
+	streamProxyClient *http.Client
+	loginLimiter      *slidingRateLimiter
+	oauthNonces       *nonceStore
+}
+
+// SetAllowPrivateProxy permits proxying to loopback/private hosts (used only in local automated tests).
+func (s *Server) SetAllowPrivateProxy(allow bool) {
+	s.allowPrivateProxy = allow
+	s.logoProxyClient = newSSRFSafeHTTPClient(15*time.Second, allow)
+	s.streamProxyClient = newSSRFSafeHTTPClient(0, allow)
 }
 
 // SetNotifier attaches the optional alert/webhook notification service.
@@ -101,9 +114,13 @@ func NewServer(
 		usersSvc:   usersSvc,
 		cloudSvc:   cloudSvc,
 		workerEng:  workerEng,
-		xcSrv:      xcSrv,
-		exportsDir: exportsDir,
-		logosDir:   logosDir,
+		xcSrv:             xcSrv,
+		exportsDir:        exportsDir,
+		logosDir:          logosDir,
+		logoProxyClient:   newSSRFSafeHTTPClient(15*time.Second, false),
+		streamProxyClient: newSSRFSafeHTTPClient(0, false),
+		loginLimiter:      newSlidingRateLimiter(15, 5*time.Minute),
+		oauthNonces:       newNonceStore(),
 	}
 }
 
@@ -113,8 +130,21 @@ func (s *Server) Router() http.Handler {
 	r.Use(middleware.RequestID)
 	r.Use(middleware.RealIP)
 	r.Use(middleware.Recoverer)
+	allowedOrigins := []string{"*"}
+	if rawOrigins := strings.TrimSpace(os.Getenv("CORS_ALLOWED_ORIGINS")); rawOrigins != "" {
+		parts := strings.Split(rawOrigins, ",")
+		cleaned := make([]string, 0, len(parts))
+		for _, p := range parts {
+			if t := strings.TrimSpace(p); t != "" {
+				cleaned = append(cleaned, t)
+			}
+		}
+		if len(cleaned) > 0 {
+			allowedOrigins = cleaned
+		}
+	}
 	r.Use(cors.Handler(cors.Options{
-		AllowedOrigins:   []string{"*"},
+		AllowedOrigins:   allowedOrigins,
 		AllowedMethods:   []string{"GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"},
 		AllowedHeaders:   []string{"Accept", "Authorization", "Content-Type"},
 		ExposedHeaders:   []string{"Content-Disposition"},
@@ -148,146 +178,148 @@ func (s *Server) Router() http.Handler {
 		r.Group(func(r chi.Router) {
 			r.Use(authMiddleware(s.authSvc))
 
+			// Self-service & read-only viewer endpoints (available to both 'user' and 'admin' roles)
 			r.Get("/auth/me", s.handleMe)
 			r.Post("/auth/change-password", s.handleChangePassword)
 			r.Post("/auth/rotate-xc-password", s.handleRotateXCPassword)
 			r.Get("/dashboard", s.handleDashboard)
 			r.Get("/languages", s.handleListLanguages)
 			r.Get("/regions", s.handleListRegions)
-
-			// Logos, Built-in Logo Pack Library & Custom Logo Pack Importer
-			r.Post("/logos/upload", s.handleUploadLogo)
-			r.Get("/logos/library", s.handleLogoLibrary)
-			r.Get("/logos/packs", s.handleListLogoPacks)
-			r.Post("/logos/packs/import", s.handleImportLogoPack)
-			r.Delete("/logos/packs/{id}", s.handleDeleteLogoPack)
-
-			// IPTV Sources (M3U URL, M3U File, Xtream Codes API)
-			r.Get("/sources", s.handleListSources)
-			r.Post("/sources", s.handleCreateSource)
-			r.Post("/sources/upload", s.handleUploadM3USource)
-			r.Delete("/sources/{id}", s.handleDeleteSource)
-			r.Post("/sources/{id}/sync", s.handleSyncSource)
-			r.Post("/sources/{id}/import-epg", s.handleImportSourceXCEPG)
-			r.Get("/sources/{id}/categories", s.handleListSourceCategories)
-			r.Get("/sources/{id}/xc-vod-categories", s.handleListXCVODSeriesCategories)
-			r.Get("/sources/{id}/vod", s.handleListSourceVOD)
-			r.Get("/sources/{id}/vod/{vodId}/preview", s.handlePreviewSourceVOD)
-			r.Get("/sources/{id}/channels", s.handleListSourceChannels)
-
-			// EPG Sources (XMLTV URL / File / Curated API)
-			r.Get("/epg/sources", s.handleListEPGSources)
-			r.Post("/epg/sources", s.handleCreateEPGSource)
-			r.Post("/epg/sources/upload", s.handleUploadEPGSource)
-			r.Delete("/epg/sources/{id}", s.handleDeleteEPGSource)
-			r.Post("/epg/sources/{id}/sync", s.handleSyncEPGSource)
-			r.Get("/epg/channels", s.handleSearchEPGChannels)
-			r.Get("/epg/countries", s.handleListEPGCountries)
-			r.Get("/epg/presets", s.handleListEPGPresets)
-			r.Post("/epg/presets/{presetId}/install", s.handleInstallEPGPreset)
-
-			// Advanced EPG Dummies (AED)
-			r.Get("/aed/profiles", s.handleListAEDProfiles)
-			r.Post("/aed/profiles", s.handleCreateAEDProfile)
-			r.Delete("/aed/profiles/{id}", s.handleDeleteAEDProfile)
-			r.Post("/aed/test", s.handleTestAED)
-
-			// AI EPG Settings, Smart Auto-Mapper & Guide Enricher/Translator
-			r.Get("/ai/settings", s.handleGetAISettings)
-			r.Put("/ai/settings", s.handleUpdateAISettings)
-			r.Post("/ai/test", s.handleTestAIConnection)
-			r.Post("/layouts/{id}/epg/ai-map", s.handleAISmartMapEPG)
-			r.Post("/layouts/{id}/epg/ai-map/apply", s.handleApplyAIMapEPG)
-			r.Post("/layouts/{id}/epg/ai-enrich", s.handleAIEnrichEPG)
-			r.Post("/layouts/{id}/epg/ai-enrich/apply", s.handleApplyAIEnrichEPG)
-
-			// Custom Layouts, Groups, Channels, Auto-Sync, Bulk Edit, Clone, Backup/Restore & Exports
 			r.Get("/layouts", s.handleListLayouts)
-			r.Post("/layouts", s.handleCreateLayout)
-			r.Post("/layouts/restore", s.handleRestoreLayoutBackup)
-			r.Patch("/layouts/{id}", s.handleUpdateLayout)
-			r.Delete("/layouts/{id}", s.handleDeleteLayout)
-			r.Post("/layouts/{id}/clone", s.handleCloneLayout)
-			r.Get("/layouts/{id}/backup", s.handleExportLayoutBackup)
-			r.Post("/layouts/{id}/auto-sync", s.handleRunLayoutAutoSync)
-			r.Post("/layouts/{id}/epg/auto-map", s.handleAutoMapLayoutEPG)
-			r.Get("/layouts/{id}/epg/health", s.handleLayoutEPGHealth)
-			r.Post("/layouts/{id}/epg/enrich-posters", s.handleEnrichLayoutPosters)
-			r.Post("/layouts/{id}/aed/run", s.handleRunLayoutAEDs)
-			r.Post("/layouts/{id}/logos/auto-match", s.handleAutoMatchLayoutLogos)
-			r.Post("/layouts/{id}/failover/auto-link", s.handleAutoLinkFailover)
-			r.Post("/layouts/{id}/quality/deduplicate", s.handleQualityDeduplicate)
-			r.Post("/layouts/{id}/health-check", s.handleLayoutHealthCheck)
+			r.Get("/layouts/{id}/groups", s.handleListLayoutGroups)
+			r.Get("/layouts/{id}/channels", s.handleListLayoutChannels)
 			r.Get("/layouts/{id}/guide", s.handleLayoutGuide)
 			r.Get("/layouts/{id}/guide/search", s.handleSearchLayoutGuide)
-
-			r.Get("/layouts/{id}/groups", s.handleListLayoutGroups)
-			r.Post("/layouts/{id}/groups", s.handleCreateLayoutGroup)
-			r.Post("/layouts/{id}/groups/regional", s.handleCreateRegionalGroup)
-			r.Patch("/layouts/{id}/groups/reorder", s.handleReorderLayoutGroups)
-			r.Post("/layouts/{id}/groups/merge", s.handleMergeLayoutGroups)
-			r.Patch("/layouts/{id}/groups/{groupId}", s.handleUpdateLayoutGroup)
-			r.Delete("/layouts/{id}/groups/{groupId}", s.handleDeleteLayoutGroup)
-			r.Delete("/layouts/{id}/groups/{groupId}/exclusions", s.handleClearGroupExclusions)
-
-			r.Get("/layouts/{id}/channels", s.handleListLayoutChannels)
-			r.Post("/layouts/{id}/channels/bulk-add", s.handleBulkAddLayoutChannels)
-			r.Post("/layouts/{id}/channels/duplicate", s.handleDuplicateLayoutChannels)
-			r.Patch("/layouts/{id}/channels/bulk-edit", s.handleBulkEditLayoutChannels)
-			r.Patch("/layouts/{id}/channels/reorder", s.handleReorderLayoutChannels)
 			r.Get("/layouts/{id}/channels/{channelId}/preview", s.handlePreviewLayoutChannel)
 			r.Get("/layouts/{id}/channels/{channelId}/catchup", s.handleCatchupLayoutChannel)
-			r.Patch("/layouts/{id}/channels/{channelId}", s.handleUpdateLayoutChannel)
-			r.Delete("/layouts/{id}/channels/{channelId}", s.handleDeleteLayoutChannel)
-
 			r.Get("/layouts/{id}/export/m3u", s.handleExportLayoutM3U)
 			r.Get("/layouts/{id}/export/xmltv.gz", s.handleExportLayoutXMLTV(true))
 			r.Get("/layouts/{id}/export/xmltv", s.handleExportLayoutXMLTV(false))
-
-			// Cloud Sync (Dropbox & Google Drive) & Job Audit History
-			r.Get("/cloud/oauth/{provider}/start", s.handleCloudOAuthStart)
-			r.Get("/cloud/targets", s.handleListCloudTargets)
-			r.Post("/cloud/targets", s.handleCreateCloudTarget)
-			r.Delete("/cloud/targets/{id}", s.handleDeleteCloudTarget)
-			r.Post("/cloud/targets/{id}/run", s.handleRunCloudTarget)
-			r.Get("/jobs", s.handleListJobs)
-
-			// Discord / Telegram / Webhook Alerts
-			r.Get("/alerts/webhooks", s.handleListAlertWebhooks)
-			r.Post("/alerts/webhooks", s.handleCreateAlertWebhook)
-			r.Patch("/alerts/webhooks/{id}", s.handleUpdateAlertWebhook)
-			r.Delete("/alerts/webhooks/{id}", s.handleDeleteAlertWebhook)
-			r.Post("/alerts/webhooks/{id}/test", s.handleTestAlertWebhook)
-
-			// Full Studio Backups & Restore
-			r.Get("/backups", s.handleListBackups)
-			r.Post("/backups", s.handleCreateBackup)
-			r.Get("/backups/{filename}/download", s.handleDownloadBackup)
-			r.Post("/backups/restore", s.handleRestoreStudioBackup)
-			r.Delete("/backups/{filename}", s.handleDeleteBackup)
-
-			// Subtitles & VOD Studio (OpenSubtitles / SubDL / Upload / AI Translate)
-			r.Get("/subtitles/settings", s.handleGetSubtitleSettings)
-			r.Put("/subtitles/settings", s.handleUpdateSubtitleSettings)
 			r.Get("/subtitles", s.handleListSubtitles)
-			r.Post("/subtitles/search", s.handleSearchSubtitles)
-			r.Post("/subtitles/attach", s.handleAttachSubtitle)
-			r.Post("/subtitles/upload", s.handleUploadSubtitle)
-			r.Post("/subtitles/{id}/translate", s.handleTranslateSubtitle)
-			r.Delete("/subtitles/{id}", s.handleDeleteSubtitle)
 
-			// Content & IMDb Metadata Hub (TMDB / IMDb Official Ratings Dataset / OMDb / TVMaze / iTunes)
-			r.Get("/metadata/settings", s.handleGetMetadataSettings)
-			r.Put("/metadata/settings", s.handleUpdateMetadataSettings)
-			r.Post("/metadata/imdb/sync", s.handleSyncIMDbDataset)
-			r.Post("/metadata/lookup", s.handleLookupMetadata)
-			r.Get("/metadata/library", s.handleListMetadataLibrary)
-			r.Delete("/metadata/library/{id}", s.handleDeleteMetadataItem)
-			r.Post("/metadata/enrich-vod/{sourceId}", s.handleEnrichSourceVODMetadata)
-
-			// Multi-User Management (Admin Only)
+			// Administrative & Studio Management Routes (Admin Role Required)
 			r.Group(func(r chi.Router) {
 				r.Use(requireAdmin)
+
+				// Logos, Built-in Logo Pack Library & Custom Logo Pack Importer
+				r.Post("/logos/upload", s.handleUploadLogo)
+				r.Get("/logos/library", s.handleLogoLibrary)
+				r.Get("/logos/packs", s.handleListLogoPacks)
+				r.Post("/logos/packs/import", s.handleImportLogoPack)
+				r.Delete("/logos/packs/{id}", s.handleDeleteLogoPack)
+
+				// IPTV Sources (M3U URL, M3U File, Xtream Codes API)
+				r.Get("/sources", s.handleListSources)
+				r.Post("/sources", s.handleCreateSource)
+				r.Post("/sources/upload", s.handleUploadM3USource)
+				r.Delete("/sources/{id}", s.handleDeleteSource)
+				r.Post("/sources/{id}/sync", s.handleSyncSource)
+				r.Post("/sources/{id}/import-epg", s.handleImportSourceXCEPG)
+				r.Get("/sources/{id}/categories", s.handleListSourceCategories)
+				r.Get("/sources/{id}/xc-vod-categories", s.handleListXCVODSeriesCategories)
+				r.Get("/sources/{id}/vod", s.handleListSourceVOD)
+				r.Get("/sources/{id}/vod/{vodId}/preview", s.handlePreviewSourceVOD)
+				r.Get("/sources/{id}/channels", s.handleListSourceChannels)
+
+				// EPG Sources (XMLTV URL / File / Curated API)
+				r.Get("/epg/sources", s.handleListEPGSources)
+				r.Post("/epg/sources", s.handleCreateEPGSource)
+				r.Post("/epg/sources/upload", s.handleUploadEPGSource)
+				r.Delete("/epg/sources/{id}", s.handleDeleteEPGSource)
+				r.Post("/epg/sources/{id}/sync", s.handleSyncEPGSource)
+				r.Get("/epg/channels", s.handleSearchEPGChannels)
+				r.Get("/epg/countries", s.handleListEPGCountries)
+				r.Get("/epg/presets", s.handleListEPGPresets)
+				r.Post("/epg/presets/{presetId}/install", s.handleInstallEPGPreset)
+
+				// Advanced EPG Dummies (AED)
+				r.Get("/aed/profiles", s.handleListAEDProfiles)
+				r.Post("/aed/profiles", s.handleCreateAEDProfile)
+				r.Delete("/aed/profiles/{id}", s.handleDeleteAEDProfile)
+				r.Post("/aed/test", s.handleTestAED)
+
+				// AI EPG Settings, Smart Auto-Mapper & Guide Enricher/Translator
+				r.Get("/ai/settings", s.handleGetAISettings)
+				r.Put("/ai/settings", s.handleUpdateAISettings)
+				r.Post("/ai/test", s.handleTestAIConnection)
+				r.Post("/layouts/{id}/epg/ai-map", s.handleAISmartMapEPG)
+				r.Post("/layouts/{id}/epg/ai-map/apply", s.handleApplyAIMapEPG)
+				r.Post("/layouts/{id}/epg/ai-enrich", s.handleAIEnrichEPG)
+				r.Post("/layouts/{id}/epg/ai-enrich/apply", s.handleApplyAIEnrichEPG)
+
+				// Layout, Group & Channel Mutations
+				r.Post("/layouts", s.handleCreateLayout)
+				r.Post("/layouts/restore", s.handleRestoreLayoutBackup)
+				r.Patch("/layouts/{id}", s.handleUpdateLayout)
+				r.Delete("/layouts/{id}", s.handleDeleteLayout)
+				r.Post("/layouts/{id}/clone", s.handleCloneLayout)
+				r.Get("/layouts/{id}/backup", s.handleExportLayoutBackup)
+				r.Post("/layouts/{id}/auto-sync", s.handleRunLayoutAutoSync)
+				r.Post("/layouts/{id}/epg/auto-map", s.handleAutoMapLayoutEPG)
+				r.Get("/layouts/{id}/epg/health", s.handleLayoutEPGHealth)
+				r.Post("/layouts/{id}/epg/enrich-posters", s.handleEnrichLayoutPosters)
+				r.Post("/layouts/{id}/aed/run", s.handleRunLayoutAEDs)
+				r.Post("/layouts/{id}/logos/auto-match", s.handleAutoMatchLayoutLogos)
+				r.Post("/layouts/{id}/failover/auto-link", s.handleAutoLinkFailover)
+				r.Post("/layouts/{id}/quality/deduplicate", s.handleQualityDeduplicate)
+				r.Post("/layouts/{id}/health-check", s.handleLayoutHealthCheck)
+
+				r.Post("/layouts/{id}/groups", s.handleCreateLayoutGroup)
+				r.Post("/layouts/{id}/groups/regional", s.handleCreateRegionalGroup)
+				r.Patch("/layouts/{id}/groups/reorder", s.handleReorderLayoutGroups)
+				r.Post("/layouts/{id}/groups/merge", s.handleMergeLayoutGroups)
+				r.Patch("/layouts/{id}/groups/{groupId}", s.handleUpdateLayoutGroup)
+				r.Delete("/layouts/{id}/groups/{groupId}", s.handleDeleteLayoutGroup)
+				r.Delete("/layouts/{id}/groups/{groupId}/exclusions", s.handleClearGroupExclusions)
+
+				r.Post("/layouts/{id}/channels/bulk-add", s.handleBulkAddLayoutChannels)
+				r.Post("/layouts/{id}/channels/duplicate", s.handleDuplicateLayoutChannels)
+				r.Patch("/layouts/{id}/channels/bulk-edit", s.handleBulkEditLayoutChannels)
+				r.Patch("/layouts/{id}/channels/reorder", s.handleReorderLayoutChannels)
+				r.Patch("/layouts/{id}/channels/{channelId}", s.handleUpdateLayoutChannel)
+				r.Delete("/layouts/{id}/channels/{channelId}", s.handleDeleteLayoutChannel)
+
+				// Cloud Sync (Dropbox & Google Drive) & Job Audit History
+				r.Get("/cloud/oauth/{provider}/start", s.handleCloudOAuthStart)
+				r.Get("/cloud/targets", s.handleListCloudTargets)
+				r.Post("/cloud/targets", s.handleCreateCloudTarget)
+				r.Delete("/cloud/targets/{id}", s.handleDeleteCloudTarget)
+				r.Post("/cloud/targets/{id}/run", s.handleRunCloudTarget)
+				r.Get("/jobs", s.handleListJobs)
+
+				// Discord / Telegram / Webhook Alerts
+				r.Get("/alerts/webhooks", s.handleListAlertWebhooks)
+				r.Post("/alerts/webhooks", s.handleCreateAlertWebhook)
+				r.Patch("/alerts/webhooks/{id}", s.handleUpdateAlertWebhook)
+				r.Delete("/alerts/webhooks/{id}", s.handleDeleteAlertWebhook)
+				r.Post("/alerts/webhooks/{id}/test", s.handleTestAlertWebhook)
+
+				// Full Studio Backups & Restore
+				r.Get("/backups", s.handleListBackups)
+				r.Post("/backups", s.handleCreateBackup)
+				r.Get("/backups/{filename}/download", s.handleDownloadBackup)
+				r.Post("/backups/restore", s.handleRestoreStudioBackup)
+				r.Delete("/backups/{filename}", s.handleDeleteBackup)
+
+				// Subtitles & VOD Studio Management
+				r.Get("/subtitles/settings", s.handleGetSubtitleSettings)
+				r.Put("/subtitles/settings", s.handleUpdateSubtitleSettings)
+				r.Post("/subtitles/search", s.handleSearchSubtitles)
+				r.Post("/subtitles/attach", s.handleAttachSubtitle)
+				r.Post("/subtitles/upload", s.handleUploadSubtitle)
+				r.Post("/subtitles/{id}/translate", s.handleTranslateSubtitle)
+				r.Delete("/subtitles/{id}", s.handleDeleteSubtitle)
+
+				// Content & IMDb Metadata Hub
+				r.Get("/metadata/settings", s.handleGetMetadataSettings)
+				r.Put("/metadata/settings", s.handleUpdateMetadataSettings)
+				r.Post("/metadata/imdb/sync", s.handleSyncIMDbDataset)
+				r.Post("/metadata/lookup", s.handleLookupMetadata)
+				r.Get("/metadata/library", s.handleListMetadataLibrary)
+				r.Delete("/metadata/library/{id}", s.handleDeleteMetadataItem)
+				r.Post("/metadata/enrich-vod/{sourceId}", s.handleEnrichSourceVODMetadata)
+
+				// Multi-User Management
 				r.Get("/users", s.handleListUsers)
 				r.Post("/users", s.handleCreateUser)
 				r.Patch("/users/{id}", s.handleUpdateUser)
@@ -309,6 +341,13 @@ func (s *Server) Router() http.Handler {
 }
 
 func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
+	clientIP := clientIPFromRequest(r)
+	if s.loginLimiter != nil && !s.loginLimiter.Allow(clientIP) {
+		w.Header().Set("Retry-After", "300")
+		writeError(w, http.StatusTooManyRequests, "rate_limited", "too many failed login attempts; please wait 5 minutes")
+		return
+	}
+
 	var req struct {
 		Username string `json:"username"`
 		Password string `json:"password"`
@@ -326,11 +365,17 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	user, token, expiresAt, err := s.authSvc.Authenticate(r.Context(), req.Username, req.Password)
 	if err != nil {
 		if errors.Is(err, auth.ErrInvalidCredentials) {
+			if s.loginLimiter != nil {
+				s.loginLimiter.Record(clientIP)
+			}
 			writeError(w, http.StatusUnauthorized, "invalid_credentials", "invalid username or password")
 			return
 		}
 		writeError(w, http.StatusInternalServerError, "auth_error", "authentication failed")
 		return
+	}
+	if s.loginLimiter != nil {
+		s.loginLimiter.Reset(clientIP)
 	}
 
 	writeJSON(w, http.StatusOK, map[string]any{

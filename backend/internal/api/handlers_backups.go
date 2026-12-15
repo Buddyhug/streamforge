@@ -317,7 +317,8 @@ func (s *Server) handleRestoreStudioBackup(w http.ResponseWriter, r *http.Reques
 				return
 			}
 			defer gz.Close()
-			reader = gz
+			// Cap decompressed JSON size to 64 MB to prevent gzip decompression bombs.
+			reader = io.LimitReader(gz, 64<<20)
 		}
 		if err := json.NewDecoder(reader).Decode(&snap); err != nil {
 			writeError(w, http.StatusBadRequest, "invalid_json", "invalid backup snapshot JSON")
@@ -342,7 +343,7 @@ func (s *Server) handleRestoreStudioBackup(w http.ResponseWriter, r *http.Reques
 				return
 			}
 			defer f.Close()
-			var reader io.Reader = f
+			var reader io.Reader = io.LimitReader(f, 64<<20)
 			if strings.HasSuffix(strings.ToLower(filename), ".gz") {
 				gz, err := gzip.NewReader(f)
 				if err != nil {
@@ -350,7 +351,7 @@ func (s *Server) handleRestoreStudioBackup(w http.ResponseWriter, r *http.Reques
 					return
 				}
 				defer gz.Close()
-				reader = gz
+				reader = io.LimitReader(gz, 64<<20)
 			}
 			if err := json.NewDecoder(reader).Decode(&snap); err != nil {
 				writeError(w, http.StatusBadRequest, "invalid_json", "invalid backup snapshot JSON")

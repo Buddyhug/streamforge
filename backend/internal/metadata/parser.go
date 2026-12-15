@@ -74,8 +74,16 @@ func ParseTitle(raw string, typeHint string) ParsedTitle {
 		}
 	}
 
-	// Strip bracketed quality/language noise first
+	// Replace underscores/dots used as separators when no spaces exist
+	if !strings.Contains(s, " ") && (strings.Contains(s, ".") || strings.Contains(s, "_")) {
+		s = strings.NewReplacer(".", " ", "_", " ").Replace(s)
+	}
+
+	// Strip bracketed quality/language noise and trailing quality tokens first
 	s = reBracketNoise.ReplaceAllString(s, " ")
+	s = reQualityWords.ReplaceAllString(s, " ")
+	s = reMultiSpace.ReplaceAllString(s, " ")
+	s = strings.TrimSpace(s)
 
 	// Extract release year e.g. "(2010)" or trailing " 2010"
 	if ym := reYearParen.FindStringSubmatch(s); len(ym) > 1 {
@@ -91,13 +99,6 @@ func ParseTitle(raw string, typeHint string) ParsedTitle {
 		}
 	}
 
-	// Replace underscores/dots used as separators when no spaces exist
-	if !strings.Contains(s, " ") && (strings.Contains(s, ".") || strings.Contains(s, "_")) {
-		s = strings.NewReplacer(".", " ", "_", " ").Replace(s)
-	}
-
-	// Strip trailing quality tokens
-	s = reQualityWords.ReplaceAllString(s, " ")
 	s = strings.Trim(s, " -|:._•/")
 	s = reMultiSpace.ReplaceAllString(s, " ")
 	s = strings.TrimSpace(s)

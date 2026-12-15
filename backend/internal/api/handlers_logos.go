@@ -5,11 +5,10 @@ import (
 	"encoding/hex"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
-	"net/url"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 
@@ -17,7 +16,10 @@ import (
 	"github.com/google/uuid"
 )
 
-const maxLogoBytes = 5 << 20 // 5 MB
+const (
+	maxLogoBytes      = 5 << 20 // 5 MB
+	maxLogoCacheFiles = 2000
+)
 
 var allowedLogoExts = map[string]bool{
 	".png":  true,
@@ -81,26 +83,48 @@ func (s *Server) handleServeUploadedLogo(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	fullPath := filepath.Join(s.logosDir, "uploads", filename)
+	// Sandbox served logos (especially SVG) so uploaded files can never execute scripts on our origin.
+	w.Header().Set("Content-Security-Policy", "default-src 'none'; sandbox")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Cache-Control", "public, max-age=86400")
 	http.ServeFile(w, r, fullPath)
 }
 
 // handleProxyLogo fetches & caches remote third-party channel logos on disk so broken or slow
-// external logo hosts don't break IPTV client UIs.
+// external logo hosts don't break IPTV client UIs. Enforces SSRF protection, known-logo allowlisting,
+// SVG sandboxing, and disk cache quota.
 func (s *Server) handleProxyLogo(w http.ResponseWriter, r *http.Request) {
 	rawURL := strings.TrimSpace(r.URL.Query().Get("url"))
 	if rawURL == "" {
 		writeError(w, http.StatusBadRequest, "validation_error", "url query parameter is required")
 		return
 	}
-	parsed, err := url.Parse(rawURL)
-	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
-		writeError(w, http.StatusBadRequest, "validation_error", "url must be a valid http(s) URL")
+	if _, err := validateExternalURL(rawURL, s.allowPrivateProxy); err != nil {
+		if err == errBlockedPrivateHost {
+			writeError(w, http.StatusForbidden, "forbidden_host", "private network hosts are not allowed")
+		} else {
+			writeError(w, http.StatusBadRequest, "validation_error", "url must be a valid http(s) URL")
+		}
 		return
 	}
-	if isPrivateHost(parsed.Hostname()) {
-		writeError(w, http.StatusForbidden, "forbidden_host", "private network hosts are not allowed")
-		return
+
+	// Prevent arbitrary open-proxy abuse by only proxying logo URLs registered in StreamForge's DB
+	// (provider channels, layout channels, custom logo packs, EPG channels, or cached media metadata).
+	if !s.allowPrivateProxy {
+		var known bool
+		_ = s.pool.QueryRow(r.Context(), `
+			SELECT (
+				EXISTS(SELECT 1 FROM layout_channels WHERE custom_logo_url = $1 LIMIT 1)
+				OR EXISTS(SELECT 1 FROM provider_channels WHERE tvg_logo = $1 LIMIT 1)
+				OR EXISTS(SELECT 1 FROM custom_logos WHERE logo_url = $1 LIMIT 1)
+				OR EXISTS(SELECT 1 FROM epg_channels WHERE icon_url = $1 LIMIT 1)
+				OR EXISTS(SELECT 1 FROM media_metadata WHERE poster_url = $1 OR backdrop_url = $1 LIMIT 1)
+			)
+		`, rawURL).Scan(&known)
+		if !known {
+			writeError(w, http.StatusForbidden, "unregistered_logo", "logo proxy only serves URLs referenced by configured channels, EPGs, or logo packs")
+			return
+		}
 	}
 
 	cacheDir := filepath.Join(s.logosDir, "cache")
@@ -110,12 +134,17 @@ func (s *Server) handleProxyLogo(w http.ResponseWriter, r *http.Request) {
 	cachePath := filepath.Join(cacheDir, cacheKey)
 
 	if info, err := os.Stat(cachePath); err == nil && time.Since(info.ModTime()) < 7*24*time.Hour {
+		w.Header().Set("Content-Security-Policy", "default-src 'none'; sandbox")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Cache-Control", "public, max-age=86400")
 		http.ServeFile(w, r, cachePath)
 		return
 	}
 
-	client := &http.Client{Timeout: 15 * time.Second}
+	client := s.logoProxyClient
+	if client == nil {
+		client = newSSRFSafeHTTPClient(15*time.Second, s.allowPrivateProxy)
+	}
 	req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, rawURL, nil)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "bad_request", "invalid remote logo URL")
@@ -152,19 +181,38 @@ func (s *Server) handleProxyLogo(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_ = os.Rename(tmpPath, cachePath)
+	pruneLogoCacheDir(cacheDir, maxLogoCacheFiles)
 
+	w.Header().Set("Content-Security-Policy", "default-src 'none'; sandbox")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Cache-Control", "public, max-age=86400")
 	http.ServeFile(w, r, cachePath)
 }
 
-func isPrivateHost(host string) bool {
-	lower := strings.ToLower(host)
-	if lower == "localhost" || strings.HasSuffix(lower, ".local") {
-		return true
+func pruneLogoCacheDir(dir string, maxFiles int) {
+	entries, err := os.ReadDir(dir)
+	if err != nil || len(entries) <= maxFiles {
+		return
 	}
-	ip := net.ParseIP(host)
-	if ip == nil {
-		return false
+	type item struct {
+		name string
+		mod  time.Time
 	}
-	return ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast()
+	files := make([]item, 0, len(entries))
+	for _, e := range entries {
+		if e.IsDir() {
+			continue
+		}
+		if info, err := e.Info(); err == nil {
+			files = append(files, item{name: e.Name(), mod: info.ModTime()})
+		}
+	}
+	if len(files) <= maxFiles {
+		return
+	}
+	sort.Slice(files, func(i, j int) bool { return files[i].mod.Before(files[j].mod) })
+	toRemove := len(files) - maxFiles
+	for i := 0; i < toRemove; i++ {
+		_ = os.Remove(filepath.Join(dir, files[i].name))
+	}
 }
