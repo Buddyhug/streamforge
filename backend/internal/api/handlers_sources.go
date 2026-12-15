@@ -1,9 +1,11 @@
 package api
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -37,6 +39,7 @@ type createSourceReq struct {
 	Password         string `json:"password"`
 	UserAgent        string `json:"user_agent"`
 	SyncIntervalMins int    `json:"sync_interval_mins"`
+	AutoImportEPG    bool   `json:"auto_import_epg"`
 }
 
 func (s *Server) handleListSources(w http.ResponseWriter, r *http.Request) {
@@ -131,7 +134,136 @@ func (s *Server) handleCreateSource(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	writeJSON(w, http.StatusCreated, map[string]any{"id": id, "name": req.Name, "source_type": req.SourceType})
+	resp := map[string]any{
+		"id":          id,
+		"name":        req.Name,
+		"source_type": req.SourceType,
+	}
+
+	if req.SourceType == "xc_api" && req.AutoImportEPG {
+		if epgID, created, epgErr := s.ensureXCEPGSource(r.Context(), req.Name, req.BaseURL, req.Username, req.Password); epgErr == nil {
+			resp["epg_source_id"] = epgID
+			resp["epg_created"] = created
+			if s.workerEng != nil {
+				_, _ = s.workerEng.EnqueueEPGSync(r.Context(), epgID)
+			}
+		}
+	}
+
+	writeJSON(w, http.StatusCreated, resp)
+}
+
+func buildXCXMLTVURL(baseURL, username, password string) string {
+	trimmed := strings.TrimRight(strings.TrimSpace(baseURL), "/")
+	// Strip /player_api.php or /get.php if user pasted a full endpoint URL
+	for _, suffix := range []string{"/player_api.php", "/panel_api.php", "/get.php", "/xmltv.php"} {
+		if strings.HasSuffix(strings.ToLower(trimmed), suffix) {
+			trimmed = trimmed[:len(trimmed)-len(suffix)]
+			break
+		}
+	}
+	q := url.Values{}
+	q.Set("username", username)
+	q.Set("password", password)
+	return trimmed + "/xmltv.php?" + q.Encode()
+}
+
+func (s *Server) ensureXCEPGSource(ctx context.Context, sourceName, baseURL, username, password string) (uuid.UUID, bool, error) {
+	epgName := sourceName + " (XC EPG)"
+	xmltvURL := buildXCXMLTVURL(baseURL, username, password)
+	urlEnc, err := s.cipher.EncryptString(xmltvURL)
+	if err != nil {
+		return uuid.Nil, false, fmt.Errorf("encrypting xc xmltv url: %w", err)
+	}
+
+	var existingID uuid.UUID
+	err = s.pool.QueryRow(ctx, `
+		SELECT id FROM epg_sources WHERE name = $1 AND epg_type = 'xmltv_url' LIMIT 1
+	`, epgName).Scan(&existingID)
+	if err == nil {
+		// Refresh stored URL in case credentials changed
+		_, _ = s.pool.Exec(ctx, `UPDATE epg_sources SET url_enc = $2, is_enabled = TRUE WHERE id = $1`, existingID, urlEnc)
+		return existingID, false, nil
+	}
+
+	var newID uuid.UUID
+	err = s.pool.QueryRow(ctx, `
+		INSERT INTO epg_sources (name, epg_type, url_enc, priority, is_enabled)
+		VALUES ($1, 'xmltv_url', $2, 50, TRUE)
+		RETURNING id
+	`, epgName, urlEnc).Scan(&newID)
+	if err != nil {
+		return uuid.Nil, false, err
+	}
+	return newID, true, nil
+}
+
+// handleImportSourceXCEPG creates (or updates) an XMLTV EPG source from an existing Xtream Codes provider's credentials
+// and triggers an immediate background sync.
+func (s *Server) handleImportSourceXCEPG(w http.ResponseWriter, r *http.Request) {
+	sourceID, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_id", "invalid source id")
+		return
+	}
+
+	var (
+		name       string
+		sourceType string
+		urlEnc     []byte
+		userEnc    []byte
+		passEnc    []byte
+	)
+	err = s.pool.QueryRow(r.Context(), `
+		SELECT name, source_type, base_url_enc, username_enc, password_enc
+		FROM sources
+		WHERE id = $1
+	`, sourceID).Scan(&name, &sourceType, &urlEnc, &userEnc, &passEnc)
+	if err != nil {
+		writeError(w, http.StatusNotFound, "not_found", "source not found")
+		return
+	}
+	if sourceType != "xc_api" {
+		writeError(w, http.StatusBadRequest, "unsupported_source", "auto XMLTV import is only available for Xtream Codes (xc_api) sources")
+		return
+	}
+
+	baseURL, err := s.cipher.DecryptString(urlEnc)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "crypto_error", "failed to decrypt source url")
+		return
+	}
+	username, err := s.cipher.DecryptString(userEnc)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "crypto_error", "failed to decrypt source username")
+		return
+	}
+	password, err := s.cipher.DecryptString(passEnc)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "crypto_error", "failed to decrypt source password")
+		return
+	}
+
+	epgID, created, err := s.ensureXCEPGSource(r.Context(), name, baseURL, username, password)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "db_error", "failed to create XC EPG source")
+		return
+	}
+
+	var syncJobID *uuid.UUID
+	if s.workerEng != nil {
+		if jid, qErr := s.workerEng.EnqueueEPGSync(r.Context(), epgID); qErr == nil {
+			syncJobID = &jid
+		}
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"epg_source_id": epgID,
+		"epg_name":      name + " (XC EPG)",
+		"created":       created,
+		"sync_queued":   syncJobID != nil,
+		"job_id":        syncJobID,
+	})
 }
 
 func (s *Server) handleUploadM3USource(w http.ResponseWriter, r *http.Request) {

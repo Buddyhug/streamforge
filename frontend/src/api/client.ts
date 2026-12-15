@@ -126,11 +126,25 @@ export const api = {
     username?: string;
     password?: string;
     user_agent?: string;
+    auto_import_epg?: boolean;
   }) =>
-    request<{ id: string; name: string; source_type: string }>('/api/v1/sources', {
+    request<{
+      id: string;
+      name: string;
+      source_type: string;
+      epg_source_id?: string;
+      epg_created?: boolean;
+    }>('/api/v1/sources', {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
+  importSourceEPG: (id: string) =>
+    request<{
+      epg_source_id: string;
+      epg_name: string;
+      created: boolean;
+      sync_queued: boolean;
+    }>(`/api/v1/sources/${id}/import-epg`, { method: 'POST' }),
   uploadM3USource: (name: string, file: File) => {
     const fd = new FormData();
     fd.append('name', name);

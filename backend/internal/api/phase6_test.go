@@ -381,4 +381,59 @@ func TestPhase6PreviewHealthGuideDashboardAndSecurity(t *testing.T) {
 	if !ok || metrics["layouts"] == nil || metrics["active_users"] == nil {
 		t.Fatalf("unexpected dashboard payload: %s", dashRes.Body.String())
 	}
+
+	// 8. Test One-Click XC XMLTV Auto-Import on create + idempotent /sources/{id}/import-epg
+	xcName := "AutoEPG_XC_" + uuid.New().String()[:6]
+	createXCRes := doReq(http.MethodPost, "/api/v1/sources", map[string]any{
+		"name":            xcName,
+		"source_type":     "xc_api",
+		"base_url":        "http://xc.mock.local:8080/player_api.php",
+		"username":        "demo_user",
+		"password":        "demo_pass",
+		"auto_import_epg": true,
+	}, true)
+	if createXCRes.Code != http.StatusCreated {
+		t.Fatalf("POST /sources (xc_api + auto_import_epg) status=%d body=%s", createXCRes.Code, createXCRes.Body.String())
+	}
+	var createXCBody struct {
+		ID          uuid.UUID `json:"id"`
+		EPGSourceID uuid.UUID `json:"epg_source_id"`
+		EPGCreated  bool      `json:"epg_created"`
+	}
+	_ = json.Unmarshal(createXCRes.Body.Bytes(), &createXCBody)
+	defer func() {
+		_, _ = pool.Exec(context.Background(), `DELETE FROM sources WHERE id = $1`, createXCBody.ID)
+		if createXCBody.EPGSourceID != uuid.Nil {
+			_, _ = pool.Exec(context.Background(), `DELETE FROM epg_sources WHERE id = $1`, createXCBody.EPGSourceID)
+		}
+	}()
+	if createXCBody.EPGSourceID == uuid.Nil || !createXCBody.EPGCreated {
+		t.Fatalf("expected auto_import_epg to create epg_source_id, got %+v", createXCBody)
+	}
+
+	var storedEnc []byte
+	if err := pool.QueryRow(ctx, `SELECT url_enc FROM epg_sources WHERE id = $1`, createXCBody.EPGSourceID).Scan(&storedEnc); err != nil {
+		t.Fatalf("query auto-created epg source: %v", err)
+	}
+	decryptedURL, err := cipher.DecryptString(storedEnc)
+	if err != nil {
+		t.Fatalf("decrypt epg url: %v", err)
+	}
+	if decryptedURL != "http://xc.mock.local:8080/xmltv.php?password=demo_pass&username=demo_user" {
+		t.Fatalf("unexpected auto-generated xmltv URL: %q", decryptedURL)
+	}
+
+	// Idempotent re-import on existing source should reuse same EPG source ID
+	reimportRes := doReq(http.MethodPost, "/api/v1/sources/"+createXCBody.ID.String()+"/import-epg", nil, true)
+	if reimportRes.Code != http.StatusOK {
+		t.Fatalf("POST /sources/{id}/import-epg status=%d body=%s", reimportRes.Code, reimportRes.Body.String())
+	}
+	var reimportBody struct {
+		EPGSourceID uuid.UUID `json:"epg_source_id"`
+		Created     bool      `json:"created"`
+	}
+	_ = json.Unmarshal(reimportRes.Body.Bytes(), &reimportBody)
+	if reimportBody.EPGSourceID != createXCBody.EPGSourceID || reimportBody.Created {
+		t.Fatalf("expected idempotent reuse of epg_source_id=%s, got %+v", createXCBody.EPGSourceID, reimportBody)
+	}
 }

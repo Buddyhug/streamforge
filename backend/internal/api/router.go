@@ -132,6 +132,7 @@ func (s *Server) Router() http.Handler {
 			r.Post("/sources/upload", s.handleUploadM3USource)
 			r.Delete("/sources/{id}", s.handleDeleteSource)
 			r.Post("/sources/{id}/sync", s.handleSyncSource)
+			r.Post("/sources/{id}/import-epg", s.handleImportSourceXCEPG)
 			r.Get("/sources/{id}/categories", s.handleListSourceCategories)
 			r.Get("/sources/{id}/xc-vod-categories", s.handleListXCVODSeriesCategories)
 			r.Get("/sources/{id}/channels", s.handleListSourceChannels)

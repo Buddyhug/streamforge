@@ -1,7 +1,7 @@
 import { FormEvent, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useVirtualizer } from '@tanstack/react-virtual';
-import { Plus, RefreshCw, Trash2, Upload, Radio, Server, Search } from 'lucide-react';
+import { Calendar, Plus, RefreshCw, Trash2, Upload, Radio, Server, Search } from 'lucide-react';
 import { api } from '../api/client';
 import type { Source } from '../types/api';
 
@@ -14,6 +14,7 @@ export function SourcesPage() {
   const [baseUrl, setBaseUrl] = useState('');
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
+  const [autoImportEPG, setAutoImportEPG] = useState(true);
   const [file, setFile] = useState<File | null>(null);
   const [selectedSourceId, setSelectedSourceId] = useState<string | null>(null);
   const [selectedCategoryId, setSelectedCategoryId] = useState<string>('');
@@ -54,18 +55,40 @@ export function SourcesPage() {
         base_url: baseUrl,
         username: mode === 'xc_api' ? username : undefined,
         password: mode === 'xc_api' ? password : undefined,
+        auto_import_epg: mode === 'xc_api' ? autoImportEPG : undefined,
       });
     },
-    onSuccess: () => {
+    onSuccess: (res) => {
       setName('');
       setBaseUrl('');
       setUsername('');
       setPassword('');
       setFile(null);
-      setFeedback('Source added successfully.');
+      const hasAutoEPG = 'epg_source_id' in res && Boolean(res.epg_source_id);
+      setFeedback(
+        hasAutoEPG
+          ? 'Xtream Codes source added & provider XMLTV EPG auto-imported (background sync queued).'
+          : 'Source added successfully.',
+      );
       void qc.invalidateQueries({ queryKey: ['sources'] });
+      if (hasAutoEPG) {
+        void qc.invalidateQueries({ queryKey: ['epg-sources'] });
+      }
     },
     onError: (err) => setFeedback(err instanceof Error ? err.message : 'Failed to create source'),
+  });
+
+  const importEPGMutation = useMutation({
+    mutationFn: (id: string) => api.importSourceEPG(id),
+    onSuccess: (res) => {
+      setFeedback(
+        `${res.created ? 'Imported' : 'Updated'} "${res.epg_name}" from provider xmltv.php${
+          res.sync_queued ? ' and queued background EPG sync.' : '.'
+        }`,
+      );
+      void qc.invalidateQueries({ queryKey: ['epg-sources'] });
+    },
+    onError: (err) => setFeedback(err instanceof Error ? err.message : 'Failed to import XC EPG'),
   });
 
   const syncMutation = useMutation({
@@ -205,6 +228,20 @@ export function SourcesPage() {
             <Plus className="w-4 h-4" />
             {createMutation.isPending ? 'Saving...' : mode === 'm3u_file' ? 'Upload & Sync' : 'Add Source'}
           </button>
+
+          {mode === 'xc_api' && (
+            <label className="md:col-span-2 lg:col-span-4 inline-flex items-center gap-2 text-xs text-slate-300 cursor-pointer pt-1">
+              <input
+                type="checkbox"
+                checked={autoImportEPG}
+                onChange={(e) => setAutoImportEPG(e.target.checked)}
+                className="rounded border-slate-700 bg-slate-950 text-indigo-600 focus:ring-indigo-500"
+              />
+              <span>
+                Auto-import provider&apos;s XMLTV EPG (<code className="text-indigo-300">xmltv.php</code>) and queue automatic guide sync
+              </span>
+            </label>
+          )}
         </form>
 
         {feedback && (
@@ -287,6 +324,18 @@ export function SourcesPage() {
               >
                 Browse
               </button>
+              {src.source_type === 'xc_api' && (
+                <button
+                  type="button"
+                  onClick={() => importEPGMutation.mutate(src.id)}
+                  disabled={importEPGMutation.isPending}
+                  className="inline-flex items-center justify-center gap-1 rounded-lg border border-emerald-500/40 bg-emerald-600/15 hover:bg-emerald-600/25 px-2.5 py-1.5 text-xs font-medium text-emerald-300"
+                  title="Auto-import this Xtream Codes provider's xmltv.php EPG feed"
+                >
+                  <Calendar className="w-3.5 h-3.5" />
+                  EPG
+                </button>
+              )}
             </div>
           </div>
         ))}
