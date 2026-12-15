@@ -46,6 +46,22 @@ export interface SundayRoomAcknowledgement {
   idempotency_key: string;
 }
 
+export interface SundayRoomGuideChannel {
+  id: string;
+  custom_name: string;
+  logo_url: string;
+  epg_xmltv_id?: string | null;
+  programmes: Array<{
+    id: number;
+    start_time: string;
+    stop_time: string;
+    title: string;
+    display_title: string;
+    description?: string;
+    icon_url?: string;
+  }>;
+}
+
 export interface LoginResponse {
   token: string;
   expires_at: string;

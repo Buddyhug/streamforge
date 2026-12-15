@@ -54,6 +54,7 @@ import type {
   SundayRoomDestination,
   SundayRoomAcknowledgement,
   SundayRoomManifest,
+  SundayRoomGuideChannel,
   VODMovieItem,
   WatchCatalog,
   WatchSeason,
@@ -976,6 +977,11 @@ export const api = {
     request<SundayRoomAcknowledgement>(`/api/v1/sundayroom/destinations/${id}/publish`, {
       method: 'POST',
       body: JSON.stringify(manifest),
+    }),
+  publishSundayRoomGuide: (id: string, payload: { published_at?: string; channels: SundayRoomGuideChannel[] }) =>
+    request<SundayRoomAcknowledgement>(`/api/v1/sundayroom/destinations/${id}/publish-guide`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
     }),
 
   // Dedicated Full-Screen Watch Portal (Live TV, VOD Movies, TV Series)
