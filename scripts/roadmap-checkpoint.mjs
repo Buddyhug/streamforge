@@ -19,7 +19,7 @@ const completedPhases = phaseLines.filter((phase) => {
 console.log(`StreamForge roadmap: ${completed}/${total} checkpoints complete (${Math.round((completed / total) * 100)}%)`);
 console.log(`Phases complete: ${completedPhases}/${phaseLines.length}`);
 console.log(`Implementation status: ${current ? `next — ${current[2].trim()}` : 'complete through Phase 5'}`);
-console.log('UI overhaul: active on codex/app-overhaul / PR #2');
+console.log('UI overhaul: shipped in main / v1.0.0');
 
 if (process.argv.includes('--verify')) {
   console.log('\nVerification commands:');
