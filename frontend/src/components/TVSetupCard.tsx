@@ -22,7 +22,7 @@ interface TVSetupCardProps {
 export function TVSetupCard({ isAdmin }: TVSetupCardProps) {
   const qc = useQueryClient();
   const [baseUrlInput, setBaseUrlInput] = useState('');
-  const [qrMode, setQrMode] = useState<'m3u' | 'xc' | 'xmltv'>('m3u');
+  const [qrMode, setQrMode] = useState<'web' | 'm3u' | 'xc' | 'xmltv'>('web');
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [saveMsg, setSaveMsg] = useState<string | null>(null);
   const [showRemoteGuide, setShowRemoteGuide] = useState(false);
@@ -61,11 +61,13 @@ export function TVSetupCard({ isAdmin }: TVSetupCardProps) {
   }
 
   const qrValue =
-    qrMode === 'm3u'
-      ? data.m3u_url
-      : qrMode === 'xmltv'
-        ? data.xmltv_url
-        : `${data.xc_server_url}\nUser: ${data.xc_username}\nPass: ${data.xc_password}`;
+    qrMode === 'web'
+      ? data.public_base_url
+      : qrMode === 'm3u'
+        ? data.m3u_url
+        : qrMode === 'xmltv'
+          ? data.xmltv_url
+          : `${data.xc_server_url}\nUser: ${data.xc_username}\nPass: ${data.xc_password}`;
 
   const tuner = data.shared_tuner;
 
@@ -240,12 +242,13 @@ export function TVSetupCard({ isAdmin }: TVSetupCardProps) {
             <Smartphone className="w-3.5 h-3.5 text-slate-500" />
           </div>
 
-          <div className="flex gap-1 w-full bg-slate-900 p-1 rounded-lg text-[11px]">
+          <div className="flex gap-1 w-full bg-slate-900 p-1 rounded-lg text-[10px]">
             {(
               [
+                ['web', 'Safari / Web'],
                 ['m3u', 'M3U URL'],
                 ['xc', 'XC Login'],
-                ['xmltv', 'XMLTV EPG'],
+                ['xmltv', 'XMLTV'],
               ] as const
             ).map(([k, lbl]) => (
               <button
@@ -266,7 +269,15 @@ export function TVSetupCard({ isAdmin }: TVSetupCardProps) {
           </div>
 
           <p className="text-[11px] text-center text-slate-400">
-            Scan with iPhone/Android camera to paste directly into <strong>UHF</strong>, <strong>TiviMate</strong>, <strong>VLC</strong>, or <strong>IPTV Smarters</strong>.
+            {qrMode === 'web' ? (
+              <>
+                Scan with your phone camera to open the <strong>Watch Portal</strong> right in Safari / Chrome!
+              </>
+            ) : (
+              <>
+                Copy or scan inside <strong>UHF</strong>, <strong>TiviMate</strong>, <strong>VLC</strong>, or <strong>IPTV Smarters</strong>.
+              </>
+            )}
           </p>
         </div>
       </div>
