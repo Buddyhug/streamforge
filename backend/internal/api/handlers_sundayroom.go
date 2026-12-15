@@ -3,8 +3,6 @@ package api
 import (
 	"net/http"
 	"strings"
-
-	"github.com/streamforge/backend/internal/sundayroom"
 )
 
 type createSundayRoomDestinationRequest struct {
