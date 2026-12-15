@@ -2,9 +2,11 @@ package ingest
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"strings"
@@ -42,10 +44,22 @@ type Service struct {
 
 // NewService creates a new ingestion Service.
 func NewService(pool *pgxpool.Pool, cipher *crypto.Cipher) *Service {
+	// Use HTTP/1.1 transport (TLSNextProto empty map disables HTTP/2) to avoid
+	// Cloudflare/nginx HTTP/2 PROTOCOL_ERROR stream resets on large 100MB+ IPTV/XMLTV downloads.
+	tr := &http.Transport{
+		DialContext: (&net.Dialer{
+			Timeout:   30 * time.Second,
+			KeepAlive: 30 * time.Second,
+		}).DialContext,
+		TLSHandshakeTimeout:   15 * time.Second,
+		ResponseHeaderTimeout: 60 * time.Second,
+		TLSNextProto:          make(map[string]func(authority string, c *tls.Conn) http.RoundTripper),
+		ForceAttemptHTTP2:     false,
+	}
 	return &Service{
 		pool:       pool,
 		cipher:     cipher,
-		httpClient: &http.Client{Timeout: 5 * time.Minute},
+		httpClient: &http.Client{Timeout: 10 * time.Minute, Transport: tr},
 	}
 }
 
@@ -349,7 +363,7 @@ func (s *Service) SyncEPGSource(ctx context.Context, epgSourceID uuid.UUID) (*EP
 			s.recordEPGStatus(ctx, epgSourceID, "failed")
 			return nil, err
 		}
-		req.Header.Set("User-Agent", "IPTVEditor/1.0")
+		req.Header.Set("User-Agent", "TiviMate/4.7.0")
 		resp, err := s.httpClient.Do(req)
 		if err != nil {
 			s.recordEPGStatus(ctx, epgSourceID, "failed")
@@ -360,7 +374,30 @@ func (s *Service) SyncEPGSource(ctx context.Context, epgSourceID uuid.UUID) (*EP
 			s.recordEPGStatus(ctx, epgSourceID, "failed")
 			return nil, fmt.Errorf("xmltv url returned HTTP %d", resp.StatusCode)
 		}
-		reader = resp.Body
+		// Stream download straight to a temporary disk file (32KB buffer, zero RAM bloat) so the
+		// upstream HTTP connection closes cleanly before PostgreSQL batch inserts begin.
+		tmp, tmpErr := os.CreateTemp("", "streamforge-xmltv-*")
+		if tmpErr != nil {
+			_ = resp.Body.Close()
+			s.recordEPGStatus(ctx, epgSourceID, "failed")
+			return nil, fmt.Errorf("creating temp spool file for xmltv: %w", tmpErr)
+		}
+		tmpName := tmp.Name()
+		defer os.Remove(tmpName)
+
+		_, copyErr := io.Copy(tmp, resp.Body)
+		_ = resp.Body.Close()
+		if copyErr != nil {
+			_ = tmp.Close()
+			s.recordEPGStatus(ctx, epgSourceID, "failed")
+			return nil, fmt.Errorf("downloading xmltv stream: %w", copyErr)
+		}
+		if _, seekErr := tmp.Seek(0, io.SeekStart); seekErr != nil {
+			_ = tmp.Close()
+			s.recordEPGStatus(ctx, epgSourceID, "failed")
+			return nil, seekErr
+		}
+		reader = tmp
 	} else {
 		f, err := os.Open(rawURL)
 		if err != nil {
