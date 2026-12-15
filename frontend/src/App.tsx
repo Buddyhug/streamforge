@@ -74,7 +74,7 @@ export function App() {
   const navGroups: Array<{ label: string; items: Array<{ id: Tab; label: string; icon: typeof Layers; adminOnly?: boolean }> }> = [
     { label: 'Overview', items: [
       { id: 'dashboard', label: 'Dashboard', icon: Activity },
-      { id: 'watch', label: 'Watch portal', icon: PlayCircle },
+      { id: 'watch', label: 'Viewer preview', icon: PlayCircle },
     ] },
     { label: 'Build', items: [
       { id: 'layouts', label: 'Layouts & editor', icon: Layers },
