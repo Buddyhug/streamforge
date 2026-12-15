@@ -19,6 +19,7 @@ import (
 	"github.com/streamforge/backend/internal/export"
 	"github.com/streamforge/backend/internal/ingest"
 	"github.com/streamforge/backend/internal/layout"
+	"github.com/streamforge/backend/internal/notify"
 	"github.com/streamforge/backend/internal/users"
 	"github.com/streamforge/backend/internal/worker"
 	"github.com/streamforge/backend/internal/xc"
@@ -37,10 +38,16 @@ type Server struct {
 	exportSvc  *export.Service
 	usersSvc   *users.Service
 	cloudSvc   *cloud.Service
+	notifySvc  *notify.Service
 	workerEng  *worker.Engine
 	xcSrv      *xc.Server
 	exportsDir string
 	logosDir   string
+}
+
+// SetNotifier attaches the optional alert/webhook notification service.
+func (s *Server) SetNotifier(n *notify.Service) {
+	s.notifySvc = n
 }
 
 // NewServer creates a configured HTTP API Server.
@@ -123,8 +130,9 @@ func (s *Server) Router() http.Handler {
 			r.Post("/auth/rotate-xc-password", s.handleRotateXCPassword)
 			r.Get("/dashboard", s.handleDashboard)
 
-			// Logos
+			// Logos & Built-in Logo Pack Library
 			r.Post("/logos/upload", s.handleUploadLogo)
+			r.Get("/logos/library", s.handleLogoLibrary)
 
 			// IPTV Sources (M3U URL, M3U File, Xtream Codes API)
 			r.Get("/sources", s.handleListSources)
@@ -172,6 +180,7 @@ func (s *Server) Router() http.Handler {
 			r.Post("/layouts/{id}/auto-sync", s.handleRunLayoutAutoSync)
 			r.Post("/layouts/{id}/epg/auto-map", s.handleAutoMapLayoutEPG)
 			r.Post("/layouts/{id}/aed/run", s.handleRunLayoutAEDs)
+			r.Post("/layouts/{id}/logos/auto-match", s.handleAutoMatchLayoutLogos)
 			r.Post("/layouts/{id}/health-check", s.handleLayoutHealthCheck)
 			r.Get("/layouts/{id}/guide", s.handleLayoutGuide)
 
@@ -189,6 +198,7 @@ func (s *Server) Router() http.Handler {
 			r.Patch("/layouts/{id}/channels/bulk-edit", s.handleBulkEditLayoutChannels)
 			r.Patch("/layouts/{id}/channels/reorder", s.handleReorderLayoutChannels)
 			r.Get("/layouts/{id}/channels/{channelId}/preview", s.handlePreviewLayoutChannel)
+			r.Get("/layouts/{id}/channels/{channelId}/catchup", s.handleCatchupLayoutChannel)
 			r.Patch("/layouts/{id}/channels/{channelId}", s.handleUpdateLayoutChannel)
 			r.Delete("/layouts/{id}/channels/{channelId}", s.handleDeleteLayoutChannel)
 
@@ -203,6 +213,13 @@ func (s *Server) Router() http.Handler {
 			r.Delete("/cloud/targets/{id}", s.handleDeleteCloudTarget)
 			r.Post("/cloud/targets/{id}/run", s.handleRunCloudTarget)
 			r.Get("/jobs", s.handleListJobs)
+
+			// Discord / Telegram / Webhook Alerts
+			r.Get("/alerts/webhooks", s.handleListAlertWebhooks)
+			r.Post("/alerts/webhooks", s.handleCreateAlertWebhook)
+			r.Patch("/alerts/webhooks/{id}", s.handleUpdateAlertWebhook)
+			r.Delete("/alerts/webhooks/{id}", s.handleDeleteAlertWebhook)
+			r.Post("/alerts/webhooks/{id}/test", s.handleTestAlertWebhook)
 
 			// Multi-User Management (Admin Only)
 			r.Group(func(r chi.Router) {

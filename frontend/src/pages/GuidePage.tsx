@@ -1,7 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import {
+  ChevronLeft,
+  ChevronRight,
   Clock,
+  History,
   Info,
   Play,
   RefreshCw,
@@ -38,12 +41,16 @@ export function GuidePage() {
   const [selectedLayoutId, setSelectedLayoutId] = useState<string>('');
   const [selectedGroupId, setSelectedGroupId] = useState<string>('');
   const [hours, setHours] = useState<number>(6);
+  const [offsetHours, setOffsetHours] = useState<number>(0);
   const [searchQ, setSearchQ] = useState<string>('');
   const [inspected, setInspected] = useState<{
     channel: GuideChannel;
     programme: GuideProgramme;
   } | null>(null);
-  const [playingChannel, setPlayingChannel] = useState<GuideChannel | null>(null);
+  const [playingChannel, setPlayingChannel] = useState<{
+    channel: GuideChannel;
+    catchup?: { startTime: string; durationMin: number; programmeTitle: string };
+  } | null>(null);
   const [nowTick, setNowTick] = useState<number>(() => Date.now());
   const scrollRef = useRef<HTMLDivElement | null>(null);
 
@@ -61,10 +68,11 @@ export function GuidePage() {
   const activeLayoutId = selectedLayoutId || layouts[0]?.id || '';
 
   const guideQuery = useQuery({
-    queryKey: ['layout-guide', activeLayoutId, hours, selectedGroupId],
+    queryKey: ['layout-guide', activeLayoutId, hours, offsetHours, selectedGroupId],
     queryFn: () =>
       api.getLayoutGuide(activeLayoutId, {
         hours,
+        offsetHours,
         groupId: selectedGroupId || null,
       }),
     enabled: Boolean(activeLayoutId),
@@ -177,14 +185,42 @@ export function GuidePage() {
             className="w-44 rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs text-white focus:border-indigo-500 focus:outline-none"
           />
 
-          <button
-            type="button"
-            onClick={scrollToNow}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-rose-500/40 bg-rose-500/10 hover:bg-rose-500/20 px-2.5 py-1.5 text-xs font-medium text-rose-300"
-          >
-            <Clock className="w-3.5 h-3.5" />
-            Now
-          </button>
+          <div className="inline-flex items-center rounded-lg border border-slate-700 bg-slate-900 p-0.5 text-xs">
+            <button
+              type="button"
+              onClick={() => setOffsetHours((o) => Math.max(-168, o - 6))}
+              className="inline-flex items-center gap-0.5 px-2 py-1 rounded-md text-slate-300 hover:bg-slate-800 hover:text-white"
+              title="Browse 6 hours earlier (Catch-Up Archive)"
+            >
+              <ChevronLeft className="w-3.5 h-3.5" />
+              -6h
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setOffsetHours(0);
+                scrollToNow();
+              }}
+              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md font-medium ${
+                offsetHours === 0
+                  ? 'bg-rose-600/20 text-rose-300'
+                  : 'text-slate-300 hover:bg-slate-800 hover:text-white'
+              }`}
+              title="Jump back to live Now"
+            >
+              <Clock className="w-3 h-3" />
+              {offsetHours === 0 ? 'Now' : offsetHours < 0 ? `${offsetHours}h` : `+${offsetHours}h`}
+            </button>
+            <button
+              type="button"
+              onClick={() => setOffsetHours((o) => Math.min(48, o + 6))}
+              className="inline-flex items-center gap-0.5 px-2 py-1 rounded-md text-slate-300 hover:bg-slate-800 hover:text-white"
+              title="Browse 6 hours ahead"
+            >
+              +6h
+              <ChevronRight className="w-3.5 h-3.5" />
+            </button>
+          </div>
 
           <button
             type="button"
@@ -291,7 +327,7 @@ export function GuidePage() {
                     >
                       <button
                         type="button"
-                        onClick={() => setPlayingChannel(ch)}
+                        onClick={() => setPlayingChannel({ channel: ch })}
                         className="h-7 w-7 shrink-0 rounded-lg border border-slate-800 bg-slate-900 hover:border-indigo-500 hover:bg-indigo-600/20 flex items-center justify-center text-slate-300 hover:text-indigo-300 transition"
                         title={`Watch ${ch.custom_name}`}
                       >
@@ -323,6 +359,15 @@ export function GuidePage() {
                         </div>
                         <div className="flex items-center gap-1.5 text-[10px] text-slate-500 truncate">
                           <span className="truncate">{ch.group_name}</span>
+                          {ch.catchup_enabled && (
+                            <span
+                              className="inline-flex items-center gap-0.5 rounded bg-amber-500/15 px-1 text-[9px] font-semibold text-amber-300 shrink-0"
+                              title={`Catch-Up archive available (${ch.catchup_days} days)`}
+                            >
+                              <History className="w-2.5 h-2.5" />
+                              {ch.catchup_days}d
+                            </span>
+                          )}
                           {ch.epg_time_offset_min !== 0 && (
                             <span className="text-amber-400 font-mono">
                               {ch.epg_time_offset_min > 0 ? `+${ch.epg_time_offset_min}m` : `${ch.epg_time_offset_min}m`}
@@ -463,13 +508,40 @@ export function GuidePage() {
             </div>
 
             <div className="flex items-center gap-2 shrink-0">
+              {new Date(inspected.programme.start_time).getTime() < nowTick && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const startMs = new Date(inspected.programme.start_time).getTime();
+                    const stopMs = new Date(inspected.programme.stop_time).getTime();
+                    const durationMin = Math.max(15, Math.round((stopMs - startMs) / 60_000));
+                    setPlayingChannel({
+                      channel: inspected.channel,
+                      catchup: {
+                        startTime: inspected.programme.start_time,
+                        durationMin,
+                        programmeTitle: inspected.programme.title,
+                      },
+                    });
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-amber-600 hover:bg-amber-500 px-3 py-1.5 text-xs font-semibold text-white"
+                  title={
+                    inspected.channel.catchup_enabled
+                      ? `Play catch-up archive (${inspected.channel.catchup_days}d available)`
+                      : 'Attempt timeshift / catch-up playback from upstream provider'
+                  }
+                >
+                  <History className="w-3.5 h-3.5" />
+                  Watch Catch-Up
+                </button>
+              )}
               <button
                 type="button"
-                onClick={() => setPlayingChannel(inspected.channel)}
+                onClick={() => setPlayingChannel({ channel: inspected.channel })}
                 className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 px-3 py-1.5 text-xs font-semibold text-white"
               >
                 <Play className="w-3.5 h-3.5 fill-current" />
-                Watch Channel
+                Watch Live
               </button>
               <button
                 type="button"
@@ -493,9 +565,10 @@ export function GuidePage() {
       {playingChannel && activeLayoutId && (
         <ChannelPlayerModal
           layoutId={activeLayoutId}
-          channelId={playingChannel.id}
-          channelName={playingChannel.custom_name}
-          healthResolution={playingChannel.health_resolution}
+          channelId={playingChannel.channel.id}
+          channelName={playingChannel.channel.custom_name}
+          healthResolution={playingChannel.channel.health_resolution}
+          catchup={playingChannel.catchup}
           onClose={() => setPlayingChannel(null)}
         />
       )}

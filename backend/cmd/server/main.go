@@ -22,6 +22,7 @@ import (
 	"github.com/streamforge/backend/internal/export"
 	"github.com/streamforge/backend/internal/ingest"
 	"github.com/streamforge/backend/internal/layout"
+	"github.com/streamforge/backend/internal/notify"
 	"github.com/streamforge/backend/internal/users"
 	"github.com/streamforge/backend/internal/worker"
 	"github.com/streamforge/backend/internal/xc"
@@ -75,6 +76,7 @@ func main() {
 	exportSvc := export.NewService(pool, cipher)
 	usersSvc := users.NewService(pool, cipher)
 	cloudSvc := cloud.NewService(pool, cipher, exportSvc, cfg)
+	notifySvc := notify.NewService(pool, cipher)
 
 	xcSrv := xc.NewServer(pool, cfg.RedisURL, cipher, exportSvc, cfg.PublicBaseURL)
 	defer xcSrv.Close()
@@ -87,6 +89,7 @@ func main() {
 		slog.Error("failed to initialize background worker", "error", err)
 		os.Exit(1)
 	}
+	workerEng.SetNotifier(notifySvc)
 	if err := workerEng.Start(ctx); err != nil {
 		slog.Error("failed to start background worker", "error", err)
 		os.Exit(1)
@@ -97,6 +100,7 @@ func main() {
 		pool, cipher, authSvc, ingestSvc, epgSvc, aedSvc, aiSvc, layoutSvc, exportSvc,
 		usersSvc, cloudSvc, workerEng, xcSrv, cfg.ExportsDir, cfg.LogosDir,
 	)
+	apiServer.SetNotifier(notifySvc)
 
 	httpSrv := &http.Server{
 		Addr:              ":" + cfg.Port,

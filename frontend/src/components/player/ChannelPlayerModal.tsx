@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import Hls from 'hls.js';
-import { AlertCircle, Loader2, Radio, Volume2, VolumeX, X } from 'lucide-react';
+import { AlertCircle, History, Loader2, Radio, Volume2, VolumeX, X } from 'lucide-react';
 import { api } from '../../api/client';
 
 interface ChannelPlayerModalProps {
@@ -8,6 +8,11 @@ interface ChannelPlayerModalProps {
   channelId: string;
   channelName: string;
   healthResolution?: string | null;
+  catchup?: {
+    startTime: string;
+    durationMin: number;
+    programmeTitle: string;
+  };
   onClose: () => void;
 }
 
@@ -16,6 +21,7 @@ export function ChannelPlayerModal({
   channelId,
   channelName,
   healthResolution,
+  catchup,
   onClose,
 }: ChannelPlayerModalProps) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -34,7 +40,9 @@ export function ChannelPlayerModal({
       setLoading(true);
       setError(null);
       try {
-        const res = await api.previewChannel(layoutId, channelId);
+        const res = catchup
+          ? await api.catchupChannel(layoutId, channelId, catchup.startTime, catchup.durationMin)
+          : await api.previewChannel(layoutId, channelId);
         if (cancelled) return;
         setStreamInfo({ isHls: res.is_hls });
 
@@ -120,7 +128,7 @@ export function ChannelPlayerModal({
         videoRef.current.load();
       }
     };
-  }, [layoutId, channelId]);
+  }, [layoutId, channelId, catchup?.startTime, catchup?.durationMin]);
 
   const toggleMute = () => {
     if (!videoRef.current) return;
@@ -140,11 +148,20 @@ export function ChannelPlayerModal({
       >
         <div className="flex items-center justify-between px-4 py-3 border-b border-slate-800 bg-slate-900/80">
           <div className="flex items-center gap-2.5 min-w-0">
-            <span className="inline-flex items-center gap-1 rounded-full bg-rose-500/15 border border-rose-500/30 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-rose-300">
-              <Radio className="w-3 h-3 animate-pulse" />
-              Live Preview
-            </span>
-            <h3 className="text-sm font-semibold text-white truncate">{channelName}</h3>
+            {catchup ? (
+              <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 border border-amber-500/30 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-amber-300">
+                <History className="w-3 h-3" />
+                Catch-Up Archive
+              </span>
+            ) : (
+              <span className="inline-flex items-center gap-1 rounded-full bg-rose-500/15 border border-rose-500/30 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-rose-300">
+                <Radio className="w-3 h-3 animate-pulse" />
+                Live Preview
+              </span>
+            )}
+            <h3 className="text-sm font-semibold text-white truncate">
+              {catchup ? `${channelName} — ${catchup.programmeTitle}` : channelName}
+            </h3>
             {(streamInfo.levelRes || healthResolution) && (
               <span className="rounded bg-indigo-500/20 border border-indigo-500/30 px-1.5 py-0.5 text-[10px] font-mono text-indigo-300">
                 {streamInfo.levelRes || healthResolution}

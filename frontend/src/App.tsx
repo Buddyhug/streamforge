@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import {
   Activity,
+  Bell,
   Brain,
   Calendar,
   Cloud,
@@ -22,10 +23,11 @@ import { LayoutsPage } from './pages/LayoutsPage';
 import { GuidePage } from './pages/GuidePage';
 import { UsersPage } from './pages/UsersPage';
 import { CloudSyncPage } from './pages/CloudSyncPage';
+import { AlertsPage } from './pages/AlertsPage';
 import { AEDPage } from './pages/AEDPage';
 import { AIEPGPage } from './pages/AIEPGPage';
 
-type Tab = 'dashboard' | 'layouts' | 'guide' | 'sources' | 'epg' | 'ai' | 'aed' | 'cloud' | 'users';
+type Tab = 'dashboard' | 'layouts' | 'guide' | 'sources' | 'epg' | 'ai' | 'aed' | 'cloud' | 'alerts' | 'users';
 
 export function App() {
   const [user, setUser] = useState<UserInfo | null>(null);
@@ -66,6 +68,7 @@ export function App() {
     { id: 'ai', label: 'AI EPG Studio', icon: Brain },
     { id: 'aed', label: 'AED Studio (PPV/Sports)', icon: Trophy },
     { id: 'cloud', label: 'Cloud Sync & Jobs', icon: Cloud },
+    { id: 'alerts', label: 'Alerts & Webhooks', icon: Bell },
     { id: 'users', label: 'Users & XC Server', icon: Users, adminOnly: true },
   ];
 
@@ -140,6 +143,7 @@ export function App() {
         {tab === 'ai' && <AIEPGPage />}
         {tab === 'aed' && <AEDPage />}
         {tab === 'cloud' && <CloudSyncPage />}
+        {tab === 'alerts' && <AlertsPage />}
         {tab === 'users' && <UsersPage />}
       </main>
     </div>

@@ -5,6 +5,7 @@ import type {
   AIEnrichResult,
   AISettings,
   AISmartMapResult,
+  AlertWebhook,
   AutoMapStats,
   AutoSyncStats,
   BulkEditRequest,
@@ -24,6 +25,7 @@ import type {
   LayoutGroup,
   LayoutGuideResponse,
   LoginResponse,
+  LogoCatalogEntry,
   ManagedUser,
   ProviderCategory,
   ProviderChannel,
@@ -535,9 +537,13 @@ export const api = {
       body: JSON.stringify({ updates }),
     }),
 
-  // Live Stream Preview, Health Checker & TV Guide Grid
+  // Live Stream Preview, Catch-Up Archive, Health Checker & TV Guide Grid
   previewChannel: (layoutId: string, channelId: string) =>
     request<ChannelPreviewResponse>(`/api/v1/layouts/${layoutId}/channels/${channelId}/preview`),
+  catchupChannel: (layoutId: string, channelId: string, startIso: string, durationMin: number) =>
+    request<ChannelPreviewResponse>(
+      `/api/v1/layouts/${layoutId}/channels/${channelId}/catchup?start=${encodeURIComponent(startIso)}&duration_min=${encodeURIComponent(String(durationMin))}`,
+    ),
   runHealthCheck: (
     layoutId: string,
     payload: { channel_ids?: string[]; auto_hide_offline?: boolean; limit?: number } = {},
@@ -546,11 +552,65 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
-  getLayoutGuide: (layoutId: string, opts: { hours?: number; groupId?: string | null } = {}) => {
+  getLayoutGuide: (
+    layoutId: string,
+    opts: { hours?: number; offsetHours?: number; groupId?: string | null } = {},
+  ) => {
     const params = new URLSearchParams();
     if (opts.hours) params.set('hours', String(opts.hours));
+    if (opts.offsetHours) params.set('offset_hours', String(opts.offsetHours));
     if (opts.groupId) params.set('group_id', opts.groupId);
     const qs = params.toString();
     return request<LayoutGuideResponse>(`/api/v1/layouts/${layoutId}/guide${qs ? `?${qs}` : ''}`);
   },
+
+  // Built-in Logo Pack Library & Auto-Matcher
+  searchLogoLibrary: (opts: { q?: string; category?: string } = {}) => {
+    const params = new URLSearchParams();
+    if (opts.q) params.set('q', opts.q);
+    if (opts.category) params.set('category', opts.category);
+    const qs = params.toString();
+    return request<{ logos: LogoCatalogEntry[]; categories: string[]; total: number }>(
+      `/api/v1/logos/library${qs ? `?${qs}` : ''}`,
+    );
+  },
+  autoMatchLayoutLogos: (
+    layoutId: string,
+    payload: { overwrite_existing?: boolean; cache_locally?: boolean } = {},
+  ) =>
+    request<{ scanned: number; matched: number; skipped: number }>(
+      `/api/v1/layouts/${layoutId}/logos/auto-match`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      },
+    ),
+
+  // Discord / Telegram / Webhook Alerts
+  listAlertWebhooks: () => request<{ webhooks: AlertWebhook[] }>('/api/v1/alerts/webhooks'),
+  createAlertWebhook: (payload: {
+    name: string;
+    provider: 'discord' | 'telegram' | 'webhook';
+    webhook_url: string;
+    telegram_chat_id?: string;
+    events: string[];
+  }) =>
+    request<AlertWebhook>('/api/v1/alerts/webhooks', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  updateAlertWebhook: (
+    id: string,
+    payload: { is_enabled?: boolean; events?: string[]; name?: string },
+  ) =>
+    request<AlertWebhook>(`/api/v1/alerts/webhooks/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+  deleteAlertWebhook: (id: string) =>
+    request<{ deleted: boolean }>(`/api/v1/alerts/webhooks/${id}`, { method: 'DELETE' }),
+  testAlertWebhook: (id: string) =>
+    request<{ ok: boolean; message: string }>(`/api/v1/alerts/webhooks/${id}/test`, {
+      method: 'POST',
+    }),
 };

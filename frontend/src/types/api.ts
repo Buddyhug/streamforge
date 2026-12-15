@@ -387,6 +387,9 @@ export interface ChannelPreviewResponse {
   channel_name: string;
   stream_url: string;
   is_hls: boolean;
+  is_catchup?: boolean;
+  start_time?: string;
+  duration_min?: number;
 }
 
 export interface HealthCheckItem {
@@ -439,6 +442,9 @@ export interface GuideChannel {
   aed_profile_name: string | null;
   health_status: 'unknown' | 'online' | 'degraded' | 'offline';
   health_resolution: string | null;
+  catchup_enabled: boolean;
+  catchup_days: number;
+  catchup_type?: string;
   programmes: GuideProgramme[];
 }
 
@@ -449,6 +455,7 @@ export interface LayoutGuideResponse {
   window_start: string;
   window_end: string;
   hours: number;
+  offset_hours?: number;
   epg_format_config: EPGFormatConfig;
   groups: Array<{ id: string; name: string }>;
   channels: GuideChannel[];
@@ -484,4 +491,24 @@ export interface DashboardResponse {
   active_connections: ActiveXCConnection[];
   recent_jobs: SyncJob[];
   ai_settings: AISettings | null;
+}
+
+export interface AlertWebhook {
+  id: string;
+  name: string;
+  provider: 'discord' | 'telegram' | 'webhook';
+  telegram_chat_id: string | null;
+  events: string[];
+  is_enabled: boolean;
+  last_sent_at: string | null;
+  last_error: string | null;
+  created_at: string;
+}
+
+export interface LogoCatalogEntry {
+  id: string;
+  name: string;
+  category: string;
+  country: string;
+  url: string;
 }

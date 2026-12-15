@@ -45,6 +45,11 @@ type SyncJobDTO struct {
 	CreatedAt    time.Time       `json:"created_at"`
 }
 
+// Notifier dispatches background job alerts to Discord, Telegram, or generic webhooks.
+type Notifier interface {
+	Dispatch(ctx context.Context, event, title, message string, fields map[string]string)
+}
+
 // Engine manages the Asynq Redis job queue, worker server, cron scheduler, and sync_jobs audit log.
 type Engine struct {
 	pool                *pgxpool.Pool
@@ -54,11 +59,17 @@ type Engine struct {
 	aedSvc              *aed.Service
 	layoutSvc           *layout.Service
 	cloudSvc            *cloud.Service
+	notifier            Notifier
 	epgSyncIntervalMins int
 	aedSyncIntervalMins int
 	client              *asynq.Client
 	server              *asynq.Server
 	mux                 *asynq.ServeMux
+}
+
+// SetNotifier attaches an optional notification dispatcher for job completion/failure alerts.
+func (e *Engine) SetNotifier(n Notifier) {
+	e.notifier = n
 }
 
 // NewEngine initializes the Asynq Redis client and worker server.
@@ -146,20 +157,44 @@ func (e *Engine) markJobCompleted(ctx context.Context, jobID uuid.UUID, stats an
 	if len(raw) == 0 {
 		raw = []byte("{}")
 	}
-	_, _ = e.pool.Exec(ctx, `
+	var jobType string
+	_ = e.pool.QueryRow(ctx, `
 		UPDATE sync_jobs
 		SET status = 'completed', stats = $2::jsonb, finished_at = NOW(), error_message = NULL
 		WHERE id = $1
-	`, jobID, string(raw))
+		RETURNING job_type
+	`, jobID, string(raw)).Scan(&jobType)
+
+	if e.notifier != nil && jobType != "" {
+		event := "sync_completed"
+		title := "StreamForge Sync Completed"
+		if jobType == "cloud_push" {
+			event = "cloud_pushed"
+			title = "StreamForge Cloud Sync Published"
+		}
+		e.notifier.Dispatch(ctx, event, title, fmt.Sprintf("Background job `%s` completed successfully.", jobType), map[string]string{
+			"Job Type": jobType,
+			"Job ID":   jobID.String()[:8],
+		})
+	}
 }
 
 func (e *Engine) markJobFailed(ctx context.Context, jobID uuid.UUID, err error) {
 	msg := err.Error()
-	_, _ = e.pool.Exec(ctx, `
+	var jobType string
+	_ = e.pool.QueryRow(ctx, `
 		UPDATE sync_jobs
 		SET status = 'failed', error_message = $2, finished_at = NOW()
 		WHERE id = $1
-	`, jobID, msg)
+		RETURNING job_type
+	`, jobID, msg).Scan(&jobType)
+
+	if e.notifier != nil && jobType != "" {
+		e.notifier.Dispatch(ctx, "sync_failed", "StreamForge Background Job Failed", msg, map[string]string{
+			"Job Type": jobType,
+			"Job ID":   jobID.String()[:8],
+		})
+	}
 }
 
 // EnqueueSourceSync records a sync_jobs entry and enqueues a background source sync task.

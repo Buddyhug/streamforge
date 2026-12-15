@@ -550,6 +550,18 @@ export function LayoutsPage() {
     onError: (err) => setStatusBanner(err instanceof Error ? err.message : 'Health check failed'),
   });
 
+  const autoMatchLogosMutation = useMutation({
+    mutationFn: () =>
+      api.autoMatchLayoutLogos(activeLayoutId!, { overwrite_existing: false, cache_locally: false }),
+    onSuccess: (res) => {
+      setStatusBanner(
+        `Logo Auto-Match: matched ${res.matched} missing logo(s) from the built-in pack (${res.skipped} already had logos, ${res.scanned} scanned).`,
+      );
+      invalidateLayoutData();
+    },
+    onError: (err) => setStatusBanner(err instanceof Error ? err.message : 'Logo auto-match failed'),
+  });
+
   const cloneLayoutMutation = useMutation({
     mutationFn: () => api.cloneLayout(activeLayoutId!),
     onSuccess: (cloned) => {
@@ -791,6 +803,16 @@ export function LayoutsPage() {
             >
               <Sparkles className="w-3.5 h-3.5" />
               Auto-Map EPG
+            </button>
+            <button
+              type="button"
+              onClick={() => autoMatchLogosMutation.mutate()}
+              disabled={autoMatchLogosMutation.isPending}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 px-3 py-2 text-xs font-medium text-sky-300"
+              title="Automatically fill missing channel logos from the built-in network logo pack"
+            >
+              <ImageIcon className="w-3.5 h-3.5" />
+              {autoMatchLogosMutation.isPending ? 'Matching...' : 'Auto-Match Logos'}
             </button>
             <button
               type="button"

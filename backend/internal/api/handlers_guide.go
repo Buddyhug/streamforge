@@ -47,6 +47,9 @@ type guideChannelDTO struct {
 	AEDProfileName   *string             `json:"aed_profile_name"`
 	HealthStatus     string              `json:"health_status"`
 	HealthResolution *string             `json:"health_resolution"`
+	CatchupEnabled   bool                `json:"catchup_enabled"`
+	CatchupDays      int                 `json:"catchup_days"`
+	CatchupType      string              `json:"catchup_type,omitempty"`
 	Programmes       []guideProgrammeDTO `json:"programmes"`
 }
 
@@ -69,6 +72,19 @@ func (s *Server) handleLayoutGuide(w http.ResponseWriter, r *http.Request) {
 				parsed = 48
 			}
 			hours = parsed
+		}
+	}
+
+	offsetHours := 0
+	if oStr := strings.TrimSpace(r.URL.Query().Get("offset_hours")); oStr != "" {
+		if parsed, parseErr := strconv.Atoi(oStr); parseErr == nil {
+			if parsed < -168 {
+				parsed = -168
+			}
+			if parsed > 48 {
+				parsed = 48
+			}
+			offsetHours = parsed
 		}
 	}
 
@@ -135,10 +151,13 @@ func (s *Server) handleLayoutGuide(w http.ResponseWriter, r *http.Request) {
 			lc.epg_time_offset_min,
 			ap.name,
 			COALESCE(pc.health_status, 'unknown'),
-			pc.health_resolution
+			pc.health_resolution,
+			COALESCE(pc.catchup_attrs, '{}'::jsonb),
+			src.source_type
 		FROM layout_channels lc
 		JOIN layout_groups lg ON lg.id = lc.layout_group_id
 		JOIN provider_channels pc ON pc.id = lc.provider_channel_id
+		JOIN sources src ON src.id = pc.source_id
 		LEFT JOIN epg_channels ec ON ec.id = lc.epg_channel_id
 		LEFT JOIN aed_profiles ap ON ap.id = lc.aed_profile_id
 		WHERE lc.layout_id = $1
@@ -161,6 +180,8 @@ func (s *Server) handleLayoutGuide(w http.ResponseWriter, r *http.Request) {
 
 	for chRows.Next() {
 		var ch guideChannelDTO
+		var catchupRaw []byte
+		var srcType string
 		if scanErr := chRows.Scan(
 			&ch.ID,
 			&ch.GroupID,
@@ -174,9 +195,40 @@ func (s *Server) handleLayoutGuide(w http.ResponseWriter, r *http.Request) {
 			&ch.AEDProfileName,
 			&ch.HealthStatus,
 			&ch.HealthResolution,
+			&catchupRaw,
+			&srcType,
 		); scanErr != nil {
 			writeError(w, http.StatusInternalServerError, "db_error", "failed to scan guide channels")
 			return
+		}
+		var catchupMap map[string]string
+		if len(catchupRaw) > 0 {
+			_ = json.Unmarshal(catchupRaw, &catchupMap)
+		}
+		if daysStr := catchupMap["catchup-days"]; daysStr != "" {
+			if d, err := strconv.Atoi(daysStr); err == nil && d > 0 {
+				ch.CatchupEnabled = true
+				ch.CatchupDays = d
+			}
+		}
+		if cType := catchupMap["catchup"]; cType != "" {
+			ch.CatchupEnabled = true
+			ch.CatchupType = cType
+			if ch.CatchupDays == 0 {
+				ch.CatchupDays = 3
+			}
+		}
+		if catchupMap["catchup-source"] != "" {
+			ch.CatchupEnabled = true
+			if ch.CatchupType == "" {
+				ch.CatchupType = "template"
+			}
+			if ch.CatchupDays == 0 {
+				ch.CatchupDays = 3
+			}
+		}
+		if srcType == "xc_api" && ch.CatchupEnabled && ch.CatchupType == "" {
+			ch.CatchupType = "xc_timeshift"
 		}
 		ch.Programmes = make([]guideProgrammeDTO, 0)
 		if ch.EPGChannelID != nil {
@@ -192,8 +244,8 @@ func (s *Server) handleLayoutGuide(w http.ResponseWriter, r *http.Request) {
 	}
 
 	now := time.Now().UTC()
-	// Align windowStart to the nearest previous 30-minute boundary for clean grid columns
-	windowStart := now.Truncate(30 * time.Minute)
+	// Align windowStart to the nearest previous 30-minute boundary, shifted by offsetHours for catch-up browsing
+	windowStart := now.Truncate(30 * time.Minute).Add(time.Duration(offsetHours) * time.Hour)
 	windowEnd := windowStart.Add(time.Duration(hours) * time.Hour)
 
 	// Expand DB query window to account for per-channel time-shift offsets
@@ -305,6 +357,7 @@ func (s *Server) handleLayoutGuide(w http.ResponseWriter, r *http.Request) {
 		"window_start":      windowStart,
 		"window_end":        windowEnd,
 		"hours":             hours,
+		"offset_hours":      offsetHours,
 		"epg_format_config": fmtCfg,
 		"groups":            groups,
 		"channels":          channels,
