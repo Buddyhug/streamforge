@@ -4,6 +4,9 @@
 package sundayroom
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"time"
@@ -63,6 +66,22 @@ func (m Manifest) Validate() error {
 		}
 	}
 	return nil
+}
+
+// RevisionFor returns a stable content revision for a lineup. The version is
+// included so future contract changes cannot silently reuse old revisions.
+func RevisionFor(channels []Channel) (string, error) {
+	b, err := json.Marshal(channels)
+	if err != nil {
+		return "", fmt.Errorf("marshal lineup for revision: %w", err)
+	}
+	hash := sha256.Sum256(append([]byte(ManifestVersion+":"), b...))
+	return "rev-" + hex.EncodeToString(hash[:8]), nil
+}
+
+func IdempotencyKey(revision string) string {
+	hash := sha256.Sum256([]byte("publish:" + revision))
+	return "publish-" + hex.EncodeToString(hash[:8])
 }
 
 const (

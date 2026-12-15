@@ -40,3 +40,15 @@ func TestManifestValidateRejectsInvalidProgramRange(t *testing.T) {
 		t.Fatal("expected invalid program range to be rejected")
 	}
 }
+
+func TestRevisionAndIdempotencyAreDeterministic(t *testing.T) {
+	channels := []Channel{{ID: "news", Name: "News", Position: 1}}
+	revision, err := RevisionFor(channels)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := RevisionFor(channels)
+	if err != nil || revision != other || IdempotencyKey(revision) != IdempotencyKey(revision) {
+		t.Fatalf("expected deterministic publish identifiers: %q %q", revision, other)
+	}
+}
