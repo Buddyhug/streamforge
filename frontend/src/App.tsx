@@ -170,7 +170,7 @@ export function App() {
         {!(tab === 'watch' && cinemaMode) && <header className="sticky top-0 z-20 h-20 border-b border-white/[.06] bg-[#080b12]/90 px-4 sm:px-8 flex items-center gap-4 backdrop-blur-xl">
           <button type="button" onClick={() => setSidebarOpen(true)} className="p-2 -ml-2 text-slate-400 hover:text-white md:hidden" aria-label="Open navigation"><Menu className="w-5 h-5" /></button>
           <div className="min-w-0"><div className="text-xs text-slate-500">Workspace</div><h1 className="truncate text-lg font-semibold tracking-tight text-white">{activeItem?.label}</h1></div>
-          <div className="ml-auto hidden sm:flex items-center gap-2 rounded-full border border-emerald-400/15 bg-emerald-400/[.06] px-3 py-1.5 text-xs text-emerald-300"><span className="h-1.5 w-1.5 rounded-full bg-emerald-400" /> All systems operational</div>
+          <div className="ml-auto hidden sm:flex items-center gap-2 rounded-full border border-emerald-400/15 bg-emerald-400/[.06] px-3 py-1.5 text-xs text-emerald-300"><span className="h-1.5 w-1.5 rounded-full bg-emerald-400" /> Workspace online</div>
         </header>}
         <div className={tab === 'watch' && cinemaMode ? '' : 'p-4 sm:p-8'}>
         <Suspense fallback={<div className="flex min-h-48 items-center justify-center text-sm text-slate-400">Loading workspace…</div>}>
