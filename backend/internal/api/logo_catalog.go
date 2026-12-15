@@ -109,16 +109,20 @@ func normalizeForLogoMatch(name string) string {
 	return strings.Join(strings.Fields(s), " ")
 }
 
-func matchLogoCatalog(channelName string) *LogoCatalogEntry {
+func matchLogoCatalogWithCustom(channelName string, custom []LogoCatalogEntry) *LogoCatalogEntry {
 	norm := normalizeForLogoMatch(channelName)
 	rawLower := strings.ToLower(strings.Join(strings.Fields(logoPunctRegex.ReplaceAllString(channelName, " ")), " "))
 	if norm == "" && rawLower == "" {
 		return nil
 	}
 
+	combined := make([]LogoCatalogEntry, 0, len(custom)+len(builtinLogoCatalog))
+	combined = append(combined, custom...)
+	combined = append(combined, builtinLogoCatalog...)
+
 	// Pass 1: exact match against normalized name or raw cleaned name
-	for i := range builtinLogoCatalog {
-		entry := &builtinLogoCatalog[i]
+	for i := range combined {
+		entry := &combined[i]
 		for _, alias := range entry.Aliases {
 			if norm == alias || rawLower == alias {
 				return entry
@@ -131,8 +135,8 @@ func matchLogoCatalog(channelName string) *LogoCatalogEntry {
 	bestLen := 0
 	paddedNorm := " " + norm + " "
 	paddedRaw := " " + rawLower + " "
-	for i := range builtinLogoCatalog {
-		entry := &builtinLogoCatalog[i]
+	for i := range combined {
+		entry := &combined[i]
 		for _, alias := range entry.Aliases {
 			if len(alias) < 3 {
 				continue
@@ -175,6 +179,12 @@ func (s *Server) handleLogoLibrary(w http.ResponseWriter, r *http.Request) {
 			})
 			catSet["Uploaded"] = struct{}{}
 		}
+	}
+
+	// Include user's imported custom logo packs (higher priority than built-in pack)
+	for _, item := range s.loadCustomLogos(r.Context()) {
+		all = append(all, item)
+		catSet[item.Category] = struct{}{}
 	}
 
 	for _, item := range builtinLogoCatalog {
@@ -260,6 +270,7 @@ func (s *Server) handleAutoMatchLayoutLogos(w http.ResponseWriter, r *http.Reque
 	}
 	rows.Close()
 
+	customLogos := s.loadCustomLogos(r.Context())
 	matched := 0
 	skipped := 0
 	for _, c := range list {
@@ -267,7 +278,7 @@ func (s *Server) handleAutoMatchLayoutLogos(w http.ResponseWriter, r *http.Reque
 			skipped++
 			continue
 		}
-		hit := matchLogoCatalog(c.customName)
+		hit := matchLogoCatalogWithCustom(c.customName, customLogos)
 		if hit == nil {
 			continue
 		}

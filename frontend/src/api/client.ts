@@ -6,12 +6,14 @@ import type {
   AISettings,
   AISmartMapResult,
   AlertWebhook,
+  AutoFailoverResult,
   AutoMapStats,
   AutoSyncStats,
   BulkEditRequest,
   BulkEditResult,
   ChannelPreviewResponse,
   CloudSyncTarget,
+  CustomLogoPack,
   DashboardResponse,
   EPGChannel,
   EPGCountry,
@@ -31,6 +33,8 @@ import type {
   ProviderChannel,
   Source,
   SourceSyncStats,
+  StudioBackupFile,
+  StudioBackupSummary,
   SyncJob,
   UserInfo,
 } from '../types/api';
@@ -612,5 +616,75 @@ export const api = {
   testAlertWebhook: (id: string) =>
     request<{ ok: boolean; message: string }>(`/api/v1/alerts/webhooks/${id}/test`, {
       method: 'POST',
+    }),
+
+  // Custom Logo Pack URL Importer
+  listLogoPacks: () => request<{ packs: CustomLogoPack[] }>('/api/v1/logos/packs'),
+  importLogoPack: (payload: {
+    name: string;
+    source_url?: string;
+    raw_content?: string;
+    category?: string;
+    country?: string;
+  }) =>
+    request<CustomLogoPack>('/api/v1/logos/packs/import', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  deleteLogoPack: (id: string) =>
+    request<{ deleted: boolean }>(`/api/v1/logos/packs/${id}`, { method: 'DELETE' }),
+
+  // Multi-Provider Auto-Failover Rules
+  autoLinkFailover: (
+    layoutId: string,
+    payload: {
+      dry_run: boolean;
+      max_backups_per_channel: number;
+      prefer_online: boolean;
+      overwrite_existing: boolean;
+    },
+  ) =>
+    request<AutoFailoverResult>(`/api/v1/layouts/${layoutId}/failover/auto-link`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  // Full Studio Backups & Restore
+  listBackups: () => request<{ backups: StudioBackupFile[]; total: number }>('/api/v1/backups'),
+  createBackup: () =>
+    request<{ filename: string; size_bytes: number; created_at: string; summary: StudioBackupSummary }>(
+      '/api/v1/backups',
+      { method: 'POST' },
+    ),
+  downloadBackupUrl: (filename: string) => {
+    const token = getStoredToken() ?? '';
+    return `/api/v1/backups/${encodeURIComponent(filename)}/download?token=${encodeURIComponent(token)}`;
+  },
+  restoreBackupFromServer: (filename: string) =>
+    request<{
+      aeds_restored: number;
+      logo_packs_restored: number;
+      layouts_restored: number;
+      channels_restored: number;
+    }>('/api/v1/backups/restore', {
+      method: 'POST',
+      body: JSON.stringify({ filename }),
+    }),
+  restoreBackupFromFile: (file: File) => {
+    const fd = new FormData();
+    fd.append('file', file);
+    return request<{
+      aeds_restored: number;
+      logo_packs_restored: number;
+      layouts_restored: number;
+      channels_restored: number;
+    }>('/api/v1/backups/restore', {
+      method: 'POST',
+      body: fd,
+    });
+  },
+  deleteBackup: (filename: string) =>
+    request<{ deleted: boolean }>(`/api/v1/backups/${encodeURIComponent(filename)}`, {
+      method: 'DELETE',
     }),
 };

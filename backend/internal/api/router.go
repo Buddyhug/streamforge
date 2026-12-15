@@ -130,9 +130,12 @@ func (s *Server) Router() http.Handler {
 			r.Post("/auth/rotate-xc-password", s.handleRotateXCPassword)
 			r.Get("/dashboard", s.handleDashboard)
 
-			// Logos & Built-in Logo Pack Library
+			// Logos, Built-in Logo Pack Library & Custom Logo Pack Importer
 			r.Post("/logos/upload", s.handleUploadLogo)
 			r.Get("/logos/library", s.handleLogoLibrary)
+			r.Get("/logos/packs", s.handleListLogoPacks)
+			r.Post("/logos/packs/import", s.handleImportLogoPack)
+			r.Delete("/logos/packs/{id}", s.handleDeleteLogoPack)
 
 			// IPTV Sources (M3U URL, M3U File, Xtream Codes API)
 			r.Get("/sources", s.handleListSources)
@@ -181,6 +184,7 @@ func (s *Server) Router() http.Handler {
 			r.Post("/layouts/{id}/epg/auto-map", s.handleAutoMapLayoutEPG)
 			r.Post("/layouts/{id}/aed/run", s.handleRunLayoutAEDs)
 			r.Post("/layouts/{id}/logos/auto-match", s.handleAutoMatchLayoutLogos)
+			r.Post("/layouts/{id}/failover/auto-link", s.handleAutoLinkFailover)
 			r.Post("/layouts/{id}/health-check", s.handleLayoutHealthCheck)
 			r.Get("/layouts/{id}/guide", s.handleLayoutGuide)
 
@@ -220,6 +224,13 @@ func (s *Server) Router() http.Handler {
 			r.Patch("/alerts/webhooks/{id}", s.handleUpdateAlertWebhook)
 			r.Delete("/alerts/webhooks/{id}", s.handleDeleteAlertWebhook)
 			r.Post("/alerts/webhooks/{id}/test", s.handleTestAlertWebhook)
+
+			// Full Studio Backups & Restore
+			r.Get("/backups", s.handleListBackups)
+			r.Post("/backups", s.handleCreateBackup)
+			r.Get("/backups/{filename}/download", s.handleDownloadBackup)
+			r.Post("/backups/restore", s.handleRestoreStudioBackup)
+			r.Delete("/backups/{filename}", s.handleDeleteBackup)
 
 			// Multi-User Management (Admin Only)
 			r.Group(func(r chi.Router) {

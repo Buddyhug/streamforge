@@ -512,3 +512,51 @@ export interface LogoCatalogEntry {
   country: string;
   url: string;
 }
+
+export interface CustomLogoPack {
+  id: string;
+  name: string;
+  source_url: string | null;
+  logo_count: number;
+  last_imported_at: string;
+  created_at: string;
+}
+
+export interface FailoverBackupCandidate {
+  provider_channel_id: string;
+  raw_name: string;
+  source_name: string;
+  health_status: string;
+  latency_ms?: number | null;
+  match_reason: 'exact_tvg_id' | 'normalized_name';
+}
+
+export interface FailoverMatch {
+  layout_channel_id: string;
+  channel_name: string;
+  primary_source: string;
+  existing_count: number;
+  backups: FailoverBackupCandidate[];
+  applied: boolean;
+}
+
+export interface AutoFailoverResult {
+  dry_run: boolean;
+  scanned: number;
+  linked: number;
+  total_backups_attached: number;
+  matches: FailoverMatch[];
+}
+
+export interface StudioBackupFile {
+  filename: string;
+  size_bytes: number;
+  created_at: string;
+}
+
+export interface StudioBackupSummary {
+  layouts_count: number;
+  aed_count: number;
+  logo_packs_count: number;
+  channels_count: number;
+}

@@ -48,6 +48,7 @@ import { LayoutSettingsModal } from '../components/epg/LayoutSettingsModal';
 import { GroupAutoSyncModal } from '../components/epg/GroupAutoSyncModal';
 import { ChannelLogoModal } from '../components/epg/ChannelLogoModal';
 import { ChannelBackupModal } from '../components/epg/ChannelBackupModal';
+import { AutoFailoverModal } from '../components/epg/AutoFailoverModal';
 import { ChannelPlayerModal } from '../components/player/ChannelPlayerModal';
 
 interface SortableGroupItemProps {
@@ -386,6 +387,7 @@ export function LayoutsPage() {
   const [syncModalGroup, setSyncModalGroup] = useState<LayoutGroup | null>(null);
   const [logoModalChannel, setLogoModalChannel] = useState<LayoutChannel | null>(null);
   const [backupModalChannel, setBackupModalChannel] = useState<LayoutChannel | null>(null);
+  const [showAutoFailover, setShowAutoFailover] = useState(false);
   const [previewChannel, setPreviewChannel] = useState<LayoutChannel | null>(null);
   const [autoHideDead, setAutoHideDead] = useState(false);
   const [showDuplicateModal, setShowDuplicateModal] = useState(false);
@@ -813,6 +815,15 @@ export function LayoutsPage() {
             >
               <ImageIcon className="w-3.5 h-3.5" />
               {autoMatchLogosMutation.isPending ? 'Matching...' : 'Auto-Match Logos'}
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowAutoFailover(true)}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 px-3 py-2 text-xs font-medium text-emerald-300"
+              title="Automatically pair channels with healthy backup streams from your other providers"
+            >
+              <Shield className="w-3.5 h-3.5" />
+              Auto-Failover
             </button>
             <button
               type="button"
@@ -1564,6 +1575,18 @@ export function LayoutsPage() {
             </div>
           </div>
         </div>
+      )}
+
+      {showAutoFailover && activeLayout && (
+        <AutoFailoverModal
+          layoutId={activeLayout.id}
+          layoutName={activeLayout.name}
+          onClose={() => setShowAutoFailover(false)}
+          onApplied={(msg) => {
+            setStatusBanner(msg);
+            invalidateLayoutData();
+          }}
+        />
       )}
 
       {previewChannel && activeLayoutId && (
