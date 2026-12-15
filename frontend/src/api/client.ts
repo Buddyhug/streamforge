@@ -39,8 +39,12 @@ import type {
   SourceSyncStats,
   StudioBackupFile,
   StudioBackupSummary,
+  SubtitleSearchHit,
+  SubtitleSettings,
+  SubtitleTrack,
   SyncJob,
   UserInfo,
+  VODMovieItem,
 } from '../types/api';
 
 const TOKEN_KEY = 'streamforge_jwt';
@@ -739,5 +743,103 @@ export const api = {
         method: 'POST',
         body: JSON.stringify({ limit }),
       },
+    ),
+
+  // Subtitles & VOD Studio
+  getSubtitleSettings: () => request<SubtitleSettings>('/api/v1/subtitles/settings'),
+  updateSubtitleSettings: (payload: {
+    provider: 'opensubtitles' | 'subdl';
+    api_key?: string;
+    default_languages: string[];
+    auto_inject_hls: boolean;
+  }) =>
+    request<SubtitleSettings>('/api/v1/subtitles/settings', {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+  listSubtitles: (opts: { mediaType?: string; externalMediaId?: string; q?: string; lang?: string } = {}) => {
+    const sp = new URLSearchParams();
+    if (opts.mediaType) sp.set('media_type', opts.mediaType);
+    if (opts.externalMediaId) sp.set('external_media_id', opts.externalMediaId);
+    if (opts.q) sp.set('q', opts.q);
+    if (opts.lang) sp.set('lang', opts.lang);
+    const qs = sp.toString();
+    return request<{ subtitles: SubtitleTrack[] }>(`/api/v1/subtitles${qs ? `?${qs}` : ''}`);
+  },
+  searchSubtitles: (payload: {
+    query: string;
+    year?: number;
+    season?: number;
+    episode?: number;
+    languages?: string[];
+  }) =>
+    request<{
+      provider: string;
+      parsed: { title: string; year?: number; season?: number; episode?: number };
+      results: SubtitleSearchHit[];
+      total: number;
+    }>('/api/v1/subtitles/search', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  attachSubtitle: (payload: {
+    source_id?: string;
+    media_type: 'movie' | 'episode' | 'live';
+    external_media_id: string;
+    media_title: string;
+    season_num?: number;
+    episode_num?: number;
+    language: string;
+    language_name: string;
+    provider: 'opensubtitles' | 'subdl';
+    file_id: string;
+    download_url?: string;
+  }) =>
+    request<SubtitleTrack>('/api/v1/subtitles/attach', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  uploadSubtitle: (payload: {
+    file: File;
+    media_type: 'movie' | 'episode' | 'live';
+    external_media_id: string;
+    media_title: string;
+    language: string;
+    source_id?: string;
+  }) => {
+    const fd = new FormData();
+    fd.append('file', payload.file);
+    fd.append('media_type', payload.media_type);
+    fd.append('external_media_id', payload.external_media_id);
+    fd.append('media_title', payload.media_title);
+    fd.append('language', payload.language);
+    if (payload.source_id) fd.append('source_id', payload.source_id);
+    return request<SubtitleTrack>('/api/v1/subtitles/upload', {
+      method: 'POST',
+      body: fd,
+    });
+  },
+  translateSubtitle: (id: string, targetLanguage: string, targetLanguageName: string) =>
+    request<SubtitleTrack>(`/api/v1/subtitles/${id}/translate`, {
+      method: 'POST',
+      body: JSON.stringify({
+        target_language: targetLanguage,
+        target_language_name: targetLanguageName,
+      }),
+    }),
+  deleteSubtitle: (id: string) =>
+    request<{ deleted: boolean }>(`/api/v1/subtitles/${id}`, { method: 'DELETE' }),
+  listSourceVOD: (sourceId: string, opts: { q?: string; categoryId?: string } = {}) => {
+    const sp = new URLSearchParams();
+    if (opts.q) sp.set('q', opts.q);
+    if (opts.categoryId) sp.set('category_id', opts.categoryId);
+    const qs = sp.toString();
+    return request<{ movies: VODMovieItem[]; total: number }>(
+      `/api/v1/sources/${sourceId}/vod${qs ? `?${qs}` : ''}`,
+    );
+  },
+  previewSourceVOD: (sourceId: string, vodId: string, ext = 'mp4') =>
+    request<{ stream_url: string; is_hls: boolean; subtitles: SubtitleTrack[] }>(
+      `/api/v1/sources/${sourceId}/vod/${encodeURIComponent(vodId)}/preview?ext=${encodeURIComponent(ext)}`,
     ),
 };

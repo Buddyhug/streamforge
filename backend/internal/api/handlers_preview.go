@@ -23,12 +23,20 @@ import (
 type signedProxyPayload struct {
 	URL       string `json:"u"`
 	ExpiresAt int64  `json:"e"`
+	MediaType string `json:"mt,omitempty"`
+	MediaID   string `json:"mi,omitempty"`
 }
 
 func (s *Server) signStreamProxyURL(rawURL string) (string, error) {
+	return s.signStreamProxyURLWithMedia(rawURL, "", "")
+}
+
+func (s *Server) signStreamProxyURLWithMedia(rawURL, mediaType, mediaID string) (string, error) {
 	payload, _ := json.Marshal(signedProxyPayload{
 		URL:       rawURL,
 		ExpiresAt: time.Now().UTC().Add(4 * time.Hour).Unix(),
+		MediaType: mediaType,
+		MediaID:   mediaID,
 	})
 	enc, err := s.cipher.Encrypt(payload)
 	if err != nil {
@@ -37,23 +45,23 @@ func (s *Server) signStreamProxyURL(rawURL string) (string, error) {
 	return "/api/v1/stream/proxy?sig=" + url.QueryEscape(base64.RawURLEncoding.EncodeToString(enc)), nil
 }
 
-func (s *Server) verifyStreamProxySig(sig string) (string, error) {
+func (s *Server) verifyStreamProxyPayload(sig string) (signedProxyPayload, error) {
 	rawEnc, err := base64.RawURLEncoding.DecodeString(sig)
 	if err != nil {
-		return "", fmt.Errorf("malformed signature")
+		return signedProxyPayload{}, fmt.Errorf("malformed signature")
 	}
 	plain, err := s.cipher.Decrypt(rawEnc)
 	if err != nil {
-		return "", fmt.Errorf("invalid signature")
+		return signedProxyPayload{}, fmt.Errorf("invalid signature")
 	}
 	var p signedProxyPayload
 	if err := json.Unmarshal(plain, &p); err != nil {
-		return "", fmt.Errorf("invalid payload")
+		return signedProxyPayload{}, fmt.Errorf("invalid payload")
 	}
 	if time.Now().UTC().Unix() > p.ExpiresAt {
-		return "", fmt.Errorf("preview signature expired")
+		return signedProxyPayload{}, fmt.Errorf("preview signature expired")
 	}
-	return p.URL, nil
+	return p, nil
 }
 
 // handlePreviewLayoutChannel returns a short-lived signed proxy URL so the browser's hls.js player
@@ -263,11 +271,12 @@ func (s *Server) handleSignedStreamProxy(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusBadRequest, "missing_sig", "missing sig parameter")
 		return
 	}
-	targetURL, err := s.verifyStreamProxySig(sig)
+	sigPayload, err := s.verifyStreamProxyPayload(sig)
 	if err != nil {
 		writeError(w, http.StatusForbidden, "invalid_sig", err.Error())
 		return
 	}
+	targetURL := sigPayload.URL
 
 	upReq, err := http.NewRequestWithContext(r.Context(), http.MethodGet, targetURL, nil)
 	if err != nil {
@@ -295,7 +304,31 @@ func (s *Server) handleSignedStreamProxy(w http.ResponseWriter, r *http.Request)
 		if baseParsed == nil {
 			baseParsed, _ = url.Parse(targetURL)
 		}
+
+		// Check if we should inject attached subtitle tracks into an HLS master manifest
+		var injectSubs []string
+		hasSubsToInject := false
+		if sigPayload.MediaType != "" && sigPayload.MediaID != "" && s.subtitlesSvc != nil && s.subtitlesSvc.AutoInjectEnabled(r.Context()) {
+			if attached, subErr := s.subtitlesSvc.ListSubtitles(r.Context(), sigPayload.MediaType, sigPayload.MediaID, "", ""); subErr == nil && len(attached) > 0 {
+				hasSubsToInject = true
+				for idx, sub := range attached {
+					defStr := "NO"
+					if idx == 0 {
+						defStr = "YES"
+					}
+					injectSubs = append(injectSubs, fmt.Sprintf(
+						`#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="sf-subs",NAME="%s",LANGUAGE="%s",DEFAULT=%s,AUTOSELECT=YES,URI="%s"`,
+						strings.ReplaceAll(sub.LanguageName, `"`, ""),
+						strings.ReplaceAll(sub.Language, `"`, ""),
+						defStr,
+						sub.HLSURL,
+					))
+				}
+			}
+		}
+
 		var out strings.Builder
+		injectedHeader := false
 		scanner := bufio.NewScanner(io.LimitReader(resp.Body, 4<<20))
 		scanner.Buffer(make([]byte, 64*1024), 1024*1024)
 		for scanner.Scan() {
@@ -306,6 +339,19 @@ func (s *Server) handleSignedStreamProxy(w http.ResponseWriter, r *http.Request)
 				continue
 			}
 			if strings.HasPrefix(trimmed, "#") {
+				// Inject #EXT-X-MEDIA:TYPE=SUBTITLES right before the first #EXT-X-STREAM-INF in a master playlist
+				if hasSubsToInject && strings.HasPrefix(trimmed, "#EXT-X-STREAM-INF:") {
+					if !injectedHeader {
+						for _, subLine := range injectSubs {
+							out.WriteString(subLine)
+							out.WriteByte('\n')
+						}
+						injectedHeader = true
+					}
+					if !strings.Contains(line, "SUBTITLES=") {
+						line = line + `,SUBTITLES="sf-subs"`
+					}
+				}
 				// Rewrite URI="..." attributes inside #EXT-X-MEDIA / #EXT-X-KEY / #EXT-X-MAP
 				rewritten := hlsURIRegex.ReplaceAllStringFunc(line, func(m string) string {
 					sub := hlsURIRegex.FindStringSubmatch(m)

@@ -1,17 +1,23 @@
 import { useEffect, useRef, useState } from 'react';
 import Hls from 'hls.js';
-import { AlertCircle, History, Loader2, Radio, Volume2, VolumeX, X } from 'lucide-react';
+import { AlertCircle, History, Loader2, Radio, Subtitles, Volume2, VolumeX, X } from 'lucide-react';
 import { api } from '../../api/client';
+import type { SubtitleTrack } from '../../types/api';
 
 interface ChannelPlayerModalProps {
-  layoutId: string;
-  channelId: string;
+  layoutId?: string;
+  channelId?: string;
   channelName: string;
   healthResolution?: string | null;
   catchup?: {
     startTime: string;
     durationMin: number;
     programmeTitle: string;
+  };
+  directStream?: {
+    streamUrl: string;
+    isHls: boolean;
+    subtitles?: SubtitleTrack[];
   };
   onClose: () => void;
 }
@@ -22,6 +28,7 @@ export function ChannelPlayerModal({
   channelName,
   healthResolution,
   catchup,
+  directStream,
   onClose,
 }: ChannelPlayerModalProps) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -40,9 +47,11 @@ export function ChannelPlayerModal({
       setLoading(true);
       setError(null);
       try {
-        const res = catchup
-          ? await api.catchupChannel(layoutId, channelId, catchup.startTime, catchup.durationMin)
-          : await api.previewChannel(layoutId, channelId);
+        const res = directStream
+          ? { stream_url: directStream.streamUrl, is_hls: directStream.isHls }
+          : catchup
+            ? await api.catchupChannel(layoutId!, channelId!, catchup.startTime, catchup.durationMin)
+            : await api.previewChannel(layoutId!, channelId!);
         if (cancelled) return;
         setStreamInfo({ isHls: res.is_hls });
 
@@ -128,7 +137,7 @@ export function ChannelPlayerModal({
         videoRef.current.load();
       }
     };
-  }, [layoutId, channelId, catchup?.startTime, catchup?.durationMin]);
+  }, [layoutId, channelId, catchup?.startTime, catchup?.durationMin, directStream?.streamUrl, directStream?.isHls]);
 
   const toggleMute = () => {
     if (!videoRef.current) return;
@@ -167,6 +176,12 @@ export function ChannelPlayerModal({
                 {streamInfo.levelRes || healthResolution}
               </span>
             )}
+            {(directStream?.subtitles?.length ?? 0) > 0 && (
+              <span className="inline-flex items-center gap-1 rounded bg-emerald-500/20 border border-emerald-500/30 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-300">
+                <Subtitles className="w-3 h-3" />
+                {directStream?.subtitles?.length} CC Track{(directStream?.subtitles?.length ?? 0) > 1 ? 's' : ''}
+              </span>
+            )}
           </div>
           <div className="flex items-center gap-2">
             <button
@@ -193,8 +208,20 @@ export function ChannelPlayerModal({
             ref={videoRef}
             controls
             playsInline
+            crossOrigin="anonymous"
             className="w-full h-full object-contain"
-          />
+          >
+            {(directStream?.subtitles ?? []).map((sub, idx) => (
+              <track
+                key={sub.id}
+                kind="subtitles"
+                src={sub.vtt_url}
+                srcLang={sub.language}
+                label={sub.language_name}
+                default={idx === 0}
+              />
+            ))}
+          </video>
 
           {loading && !error && (
             <div className="absolute inset-0 flex flex-col items-center justify-center bg-black/70 text-slate-300 gap-2">

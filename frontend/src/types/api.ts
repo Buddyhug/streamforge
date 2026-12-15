@@ -643,3 +643,58 @@ export interface GuideSearchHit {
   is_new: boolean;
   on_now: boolean;
 }
+
+export interface SubtitleSettings {
+  provider: 'opensubtitles' | 'subdl';
+  has_api_key: boolean;
+  default_languages: string[];
+  auto_inject_hls: boolean;
+  updated_at: string;
+}
+
+export interface SubtitleTrack {
+  id: string;
+  source_id?: string | null;
+  media_type: 'movie' | 'episode' | 'live';
+  external_media_id: string;
+  media_title: string;
+  season_num?: number | null;
+  episode_num?: number | null;
+  language: string;
+  language_name: string;
+  provider: 'opensubtitles' | 'subdl' | 'upload' | 'ai_translated';
+  cue_count: number;
+  vtt_url: string;
+  srt_url: string;
+  hls_url: string;
+  created_at: string;
+}
+
+export interface SubtitleSearchHit {
+  provider: 'opensubtitles' | 'subdl';
+  file_id: string;
+  download_url?: string;
+  release_name: string;
+  language: string;
+  language_name: string;
+  download_count: number;
+  rating: number;
+  hearing_impaired: boolean;
+  fps?: number;
+}
+
+export interface VODMovieItem {
+  stream_id: string;
+  name: string;
+  category_id: string;
+  stream_icon: string;
+  rating: string;
+  container_extension: string;
+  parsed: {
+    title: string;
+    year?: number;
+    season?: number;
+    episode?: number;
+  };
+  subtitles: SubtitleTrack[];
+}

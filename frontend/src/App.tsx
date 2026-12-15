@@ -10,6 +10,7 @@ import {
   Layers,
   LogOut,
   Radio,
+  Subtitles,
   Trophy,
   Tv,
   Users,
@@ -26,10 +27,11 @@ import { UsersPage } from './pages/UsersPage';
 import { CloudSyncPage } from './pages/CloudSyncPage';
 import { AlertsPage } from './pages/AlertsPage';
 import { SettingsBackupsPage } from './pages/SettingsBackupsPage';
+import { SubtitlesPage } from './pages/SubtitlesPage';
 import { AEDPage } from './pages/AEDPage';
 import { AIEPGPage } from './pages/AIEPGPage';
 
-type Tab = 'dashboard' | 'layouts' | 'guide' | 'sources' | 'epg' | 'ai' | 'aed' | 'cloud' | 'alerts' | 'backups' | 'users';
+type Tab = 'dashboard' | 'layouts' | 'guide' | 'sources' | 'epg' | 'subtitles' | 'ai' | 'aed' | 'cloud' | 'alerts' | 'backups' | 'users';
 
 export function App() {
   const [user, setUser] = useState<UserInfo | null>(null);
@@ -67,6 +69,7 @@ export function App() {
     { id: 'guide', label: 'TV Guide Preview', icon: LayoutGrid },
     { id: 'sources', label: 'IPTV Sources (M3U / XC)', icon: Radio },
     { id: 'epg', label: 'EPG & Curated Catalog', icon: Calendar },
+    { id: 'subtitles', label: 'Subtitles & VOD Studio', icon: Subtitles },
     { id: 'ai', label: 'AI EPG Studio', icon: Brain },
     { id: 'aed', label: 'AED Studio (PPV/Sports)', icon: Trophy },
     { id: 'cloud', label: 'Cloud Sync & Jobs', icon: Cloud },
@@ -143,6 +146,7 @@ export function App() {
         {tab === 'guide' && <GuidePage />}
         {tab === 'sources' && <SourcesPage />}
         {tab === 'epg' && <EPGPage />}
+        {tab === 'subtitles' && <SubtitlesPage />}
         {tab === 'ai' && <AIEPGPage />}
         {tab === 'aed' && <AEDPage />}
         {tab === 'cloud' && <CloudSyncPage />}

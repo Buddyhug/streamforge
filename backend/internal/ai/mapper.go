@@ -231,6 +231,56 @@ func (s *Service) TestConnection(ctx context.Context) (string, string, int64, er
 	return client.Name(), reply, time.Since(started).Milliseconds(), nil
 }
 
+// TranslateTexts translates a batch of subtitle cue lines into targetLanguage using the configured AI provider,
+// preserving exact array length and order.
+func (s *Service) TranslateTexts(ctx context.Context, lines []string, targetLanguage string) ([]string, error) {
+	if len(lines) == 0 {
+		return nil, nil
+	}
+	client, _, err := s.resolveClient(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	inputJSON, _ := json.Marshal(map[string]any{
+		"target_language": targetLanguage,
+		"lines":           lines,
+	})
+	raw, err := client.Generate(ctx, GenerateRequest{
+		SystemPrompt: "You are a professional subtitle translator. Translate every string in `lines` naturally into `target_language`, preserving line breaks and tone. Return ONLY valid JSON: {\"translations\": [\"...\"]} with the EXACT same array length and order as `lines`.",
+		UserPrompt:   string(inputJSON),
+		JSONMode:     true,
+	})
+	if err != nil {
+		return nil, err
+	}
+	cleaned := strings.TrimSpace(raw)
+	if idx := strings.Index(cleaned, "{"); idx >= 0 {
+		if end := strings.LastIndex(cleaned, "}"); end > idx {
+			cleaned = cleaned[idx : end+1]
+		}
+	}
+	var parsed struct {
+		Translations []string `json:"translations"`
+	}
+	if err := json.Unmarshal([]byte(cleaned), &parsed); err != nil {
+		return nil, fmt.Errorf("parsing AI subtitle translation JSON: %w", err)
+	}
+	if len(parsed.Translations) != len(lines) {
+		// Pad or trim gracefully if LLM drifted by 1
+		out := make([]string, len(lines))
+		for i := range lines {
+			if i < len(parsed.Translations) && strings.TrimSpace(parsed.Translations[i]) != "" {
+				out[i] = parsed.Translations[i]
+			} else {
+				out[i] = lines[i]
+			}
+		}
+		return out, nil
+	}
+	return parsed.Translations, nil
+}
+
 type unmappedChannel struct {
 	ID              uuid.UUID
 	CustomName      string

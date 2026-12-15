@@ -20,6 +20,7 @@ import (
 	"github.com/streamforge/backend/internal/ingest"
 	"github.com/streamforge/backend/internal/layout"
 	"github.com/streamforge/backend/internal/notify"
+	"github.com/streamforge/backend/internal/subtitles"
 	"github.com/streamforge/backend/internal/users"
 	"github.com/streamforge/backend/internal/worker"
 	"github.com/streamforge/backend/internal/xc"
@@ -36,9 +37,10 @@ type Server struct {
 	aiSvc      *ai.Service
 	layoutSvc  *layout.Service
 	exportSvc  *export.Service
-	usersSvc   *users.Service
-	cloudSvc   *cloud.Service
-	notifySvc  *notify.Service
+	usersSvc      *users.Service
+	cloudSvc      *cloud.Service
+	notifySvc     *notify.Service
+	subtitlesSvc  *subtitles.Service
 	workerEng     *worker.Engine
 	xcSrv         *xc.Server
 	exportsDir    string
@@ -49,6 +51,11 @@ type Server struct {
 // SetNotifier attaches the optional alert/webhook notification service.
 func (s *Server) SetNotifier(n *notify.Service) {
 	s.notifySvc = n
+}
+
+// SetSubtitlesService attaches the Subtitle Finder, HLS injector & AI translator service.
+func (s *Server) SetSubtitlesService(sub *subtitles.Service) {
+	s.subtitlesSvc = sub
 }
 
 // SetTVMazeBaseURL overrides the TVMaze metadata API host (used in automated tests).
@@ -126,6 +133,9 @@ func (s *Server) Router() http.Handler {
 		r.Get("/logos/uploads/{filename}", s.handleServeUploadedLogo)
 		r.Get("/logos/proxy", s.handleProxyLogo)
 		r.Get("/stream/proxy", s.handleSignedStreamProxy)
+		r.Get("/subtitles/{id}/file.vtt", s.handleServeSubtitleVTT)
+		r.Get("/subtitles/{id}/file.srt", s.handleServeSubtitleSRT)
+		r.Get("/subtitles/{id}/hls.m3u8", s.handleServeSubtitleHLS)
 
 		// Protected Editor REST API
 		r.Group(func(r chi.Router) {
@@ -153,6 +163,8 @@ func (s *Server) Router() http.Handler {
 			r.Post("/sources/{id}/import-epg", s.handleImportSourceXCEPG)
 			r.Get("/sources/{id}/categories", s.handleListSourceCategories)
 			r.Get("/sources/{id}/xc-vod-categories", s.handleListXCVODSeriesCategories)
+			r.Get("/sources/{id}/vod", s.handleListSourceVOD)
+			r.Get("/sources/{id}/vod/{vodId}/preview", s.handlePreviewSourceVOD)
 			r.Get("/sources/{id}/channels", s.handleListSourceChannels)
 
 			// EPG Sources (XMLTV URL / File / Curated API)
@@ -243,6 +255,16 @@ func (s *Server) Router() http.Handler {
 			r.Get("/backups/{filename}/download", s.handleDownloadBackup)
 			r.Post("/backups/restore", s.handleRestoreStudioBackup)
 			r.Delete("/backups/{filename}", s.handleDeleteBackup)
+
+			// Subtitles & VOD Studio (OpenSubtitles / SubDL / Upload / AI Translate)
+			r.Get("/subtitles/settings", s.handleGetSubtitleSettings)
+			r.Put("/subtitles/settings", s.handleUpdateSubtitleSettings)
+			r.Get("/subtitles", s.handleListSubtitles)
+			r.Post("/subtitles/search", s.handleSearchSubtitles)
+			r.Post("/subtitles/attach", s.handleAttachSubtitle)
+			r.Post("/subtitles/upload", s.handleUploadSubtitle)
+			r.Post("/subtitles/{id}/translate", s.handleTranslateSubtitle)
+			r.Delete("/subtitles/{id}", s.handleDeleteSubtitle)
 
 			// Multi-User Management (Admin Only)
 			r.Group(func(r chi.Router) {
