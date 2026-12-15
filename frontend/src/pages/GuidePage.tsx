@@ -208,9 +208,10 @@ export function GuidePage() {
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="app-panel p-4 flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h1 className="text-xl font-bold text-white flex items-center gap-2">
+          <div className="mb-1 text-[10px] font-semibold uppercase tracking-[.16em] text-indigo-300">Build / Schedule</div>
+          <h1 className="text-xl font-bold tracking-tight text-white flex items-center gap-2">
             <Tv className="w-5 h-5 text-indigo-400" />
             TV Guide Preview
           </h1>
@@ -226,7 +227,7 @@ export function GuidePage() {
               setSelectedLayoutId(e.target.value);
               setSelectedGroupId('');
             }}
-            className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs text-white focus:border-indigo-500 focus:outline-none"
+            className="rounded-lg border border-white/[.12] bg-slate-950/80 px-3 py-1.5 text-xs text-white focus:border-indigo-500 focus:outline-none"
           >
             {layouts.length === 0 && <option value="">No layouts yet</option>}
             {layouts.map((l) => (
@@ -239,7 +240,7 @@ export function GuidePage() {
           <select
             value={selectedGroupId}
             onChange={(e) => setSelectedGroupId(e.target.value)}
-            className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs text-white focus:border-indigo-500 focus:outline-none"
+            className="rounded-lg border border-white/[.12] bg-slate-950/80 px-3 py-1.5 text-xs text-white focus:border-indigo-500 focus:outline-none"
           >
             <option value="">All Categories</option>
             {(guide?.groups ?? []).map((g) => (
@@ -252,7 +253,7 @@ export function GuidePage() {
           <select
             value={langFilter}
             onChange={(e) => setLangFilter(e.target.value)}
-            className="rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-white focus:border-indigo-500 focus:outline-none"
+            className="rounded-lg border border-white/[.12] bg-slate-950/80 px-2.5 py-1.5 text-xs text-white focus:border-indigo-500 focus:outline-none"
           >
             <option value="">All Languages</option>
             {(languagesQuery.data?.languages ?? []).map((l) => (
@@ -262,14 +263,14 @@ export function GuidePage() {
             ))}
           </select>
 
-          <div className="inline-flex rounded-lg border border-slate-700 bg-slate-900 p-0.5 text-xs">
+          <div className="inline-flex rounded-lg border border-white/[.12] bg-slate-950/80 p-0.5 text-xs">
             {[4, 6, 12, 24].map((h) => (
               <button
                 key={h}
                 type="button"
                 onClick={() => setHours(h)}
                 className={`px-2.5 py-1 rounded-md font-medium transition ${
-                  hours === h ? 'bg-indigo-600 text-white' : 'text-slate-400 hover:text-white'
+                  hours === h ? 'bg-indigo-500/25 text-indigo-100' : 'text-slate-400 hover:text-white'
                 }`}
               >
                 {h}h
@@ -282,7 +283,7 @@ export function GuidePage() {
             value={searchQ}
             onChange={(e) => setSearchQ(e.target.value)}
             placeholder="Search channel or show..."
-            className="w-44 rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs text-white focus:border-indigo-500 focus:outline-none"
+            className="w-44 rounded-lg border border-white/[.12] bg-slate-950/80 px-3 py-1.5 text-xs text-white placeholder:text-slate-600 focus:border-indigo-500 focus:outline-none"
           />
 
           <div className="inline-flex items-center rounded-lg border border-slate-700 bg-slate-900 p-0.5 text-xs">

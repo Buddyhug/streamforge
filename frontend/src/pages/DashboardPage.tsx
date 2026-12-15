@@ -163,7 +163,7 @@ export function DashboardPage({ user, onUserUpdated, onNavigate }: DashboardPage
 
       {/* KPI Metric Cards */}
       <div className="grid grid-cols-2 lg:grid-cols-6 gap-3">
-        <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-4">
+        <div className="metric-card">
           <div className="flex items-center justify-between text-slate-400 text-[11px] font-medium">
             <span>Active Streams</span>
             <Radio className="w-3.5 h-3.5 text-indigo-400" />
@@ -172,7 +172,7 @@ export function DashboardPage({ user, onUserUpdated, onNavigate }: DashboardPage
           <div className="mt-1 text-[11px] text-slate-400">{m?.sources ?? 0} sources</div>
         </div>
 
-        <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-4">
+        <div className="metric-card">
           <div className="flex items-center justify-between text-slate-400 text-[11px] font-medium">
             <span>Stream Health</span>
             <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
@@ -184,7 +184,7 @@ export function DashboardPage({ user, onUserUpdated, onNavigate }: DashboardPage
           <div className="mt-1 text-[11px] text-slate-400">{m?.degraded_channels ?? 0} degraded</div>
         </div>
 
-        <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-4">
+        <div className="metric-card">
           <div className="flex items-center justify-between text-slate-400 text-[11px] font-medium">
             <span>EPG Coverage</span>
             <Calendar className="w-3.5 h-3.5 text-sky-400" />
@@ -195,7 +195,7 @@ export function DashboardPage({ user, onUserUpdated, onNavigate }: DashboardPage
           </div>
         </div>
 
-        <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-4">
+        <div className="metric-card">
           <div className="flex items-center justify-between text-slate-400 text-[11px] font-medium">
             <span>Live Guide Items</span>
             <Brain className="w-3.5 h-3.5 text-violet-400" />
@@ -206,7 +206,7 @@ export function DashboardPage({ user, onUserUpdated, onNavigate }: DashboardPage
           <div className="mt-1 text-[11px] text-slate-400">{m?.epg_sources ?? 0} EPG feeds</div>
         </div>
 
-        <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-4">
+        <div className="metric-card">
           <div className="flex items-center justify-between text-slate-400 text-[11px] font-medium">
             <span>Active XC Streams</span>
             <Activity className="w-3.5 h-3.5 text-rose-400" />
@@ -215,7 +215,7 @@ export function DashboardPage({ user, onUserUpdated, onNavigate }: DashboardPage
           <div className="mt-1 text-[11px] text-slate-400">Live proxied players</div>
         </div>
 
-        <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-4">
+        <div className="metric-card">
           <div className="flex items-center justify-between text-slate-400 text-[11px] font-medium">
             <span>Layouts &amp; Users</span>
             <Users className="w-3.5 h-3.5 text-amber-400" />

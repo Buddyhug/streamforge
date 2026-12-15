@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
 import {
   Activity,
   Archive,
@@ -10,30 +10,32 @@ import {
   LayoutGrid,
   Layers,
   LogOut,
+  Menu,
   PlayCircle,
   Radio,
   Subtitles,
   Trophy,
   Tv,
   Users,
+  X,
 } from 'lucide-react';
 import { api, getStoredToken, setStoredToken } from './api/client';
 import type { UserInfo } from './types/api';
 import { LoginPage } from './pages/LoginPage';
-import { DashboardPage } from './pages/DashboardPage';
-import { SourcesPage } from './pages/SourcesPage';
-import { EPGPage } from './pages/EPGPage';
-import { LayoutsPage } from './pages/LayoutsPage';
-import { GuidePage } from './pages/GuidePage';
-import { UsersPage } from './pages/UsersPage';
-import { CloudSyncPage } from './pages/CloudSyncPage';
-import { AlertsPage } from './pages/AlertsPage';
-import { SettingsBackupsPage } from './pages/SettingsBackupsPage';
-import { SubtitlesPage } from './pages/SubtitlesPage';
-import { MetadataPage } from './pages/MetadataPage';
-import { WatchPortalPage } from './pages/WatchPortalPage';
-import { AEDPage } from './pages/AEDPage';
-import { AIEPGPage } from './pages/AIEPGPage';
+const DashboardPage = lazy(() => import('./pages/DashboardPage').then((m) => ({ default: m.DashboardPage })));
+const SourcesPage = lazy(() => import('./pages/SourcesPage').then((m) => ({ default: m.SourcesPage })));
+const EPGPage = lazy(() => import('./pages/EPGPage').then((m) => ({ default: m.EPGPage })));
+const LayoutsPage = lazy(() => import('./pages/LayoutsPage').then((m) => ({ default: m.LayoutsPage })));
+const GuidePage = lazy(() => import('./pages/GuidePage').then((m) => ({ default: m.GuidePage })));
+const UsersPage = lazy(() => import('./pages/UsersPage').then((m) => ({ default: m.UsersPage })));
+const CloudSyncPage = lazy(() => import('./pages/CloudSyncPage').then((m) => ({ default: m.CloudSyncPage })));
+const AlertsPage = lazy(() => import('./pages/AlertsPage').then((m) => ({ default: m.AlertsPage })));
+const SettingsBackupsPage = lazy(() => import('./pages/SettingsBackupsPage').then((m) => ({ default: m.SettingsBackupsPage })));
+const SubtitlesPage = lazy(() => import('./pages/SubtitlesPage').then((m) => ({ default: m.SubtitlesPage })));
+const MetadataPage = lazy(() => import('./pages/MetadataPage').then((m) => ({ default: m.MetadataPage })));
+const WatchPortalPage = lazy(() => import('./pages/WatchPortalPage').then((m) => ({ default: m.WatchPortalPage })));
+const AEDPage = lazy(() => import('./pages/AEDPage').then((m) => ({ default: m.AEDPage })));
+const AIEPGPage = lazy(() => import('./pages/AIEPGPage').then((m) => ({ default: m.AIEPGPage })));
 
 type Tab = 'dashboard' | 'watch' | 'layouts' | 'guide' | 'sources' | 'epg' | 'metadata' | 'subtitles' | 'ai' | 'aed' | 'cloud' | 'alerts' | 'backups' | 'users';
 
@@ -42,6 +44,7 @@ export function App() {
   const [checkingAuth, setCheckingAuth] = useState(true);
   const [tab, setTab] = useState<Tab>('dashboard');
   const [cinemaMode, setCinemaMode] = useState(false);
+  const [sidebarOpen, setSidebarOpen] = useState(false);
 
   useEffect(() => {
     const token = getStoredToken();
@@ -68,40 +71,58 @@ export function App() {
     return <LoginPage onSuccess={setUser} />;
   }
 
-  const navItems: Array<{ id: Tab; label: string; icon: typeof Layers; adminOnly?: boolean }> = [
-    { id: 'dashboard', label: 'Live Dashboard', icon: Activity },
-    { id: 'watch', label: 'Watch Portal (TV & VOD)', icon: PlayCircle },
-    { id: 'layouts', label: 'Layouts & Editor', icon: Layers },
-    { id: 'guide', label: 'TV Guide Preview', icon: LayoutGrid },
-    { id: 'sources', label: 'IPTV Sources (M3U / XC)', icon: Radio },
-    { id: 'epg', label: 'EPG & Curated Catalog', icon: Calendar },
-    { id: 'metadata', label: 'Content & IMDb Hub', icon: Film },
-    { id: 'subtitles', label: 'Subtitles & VOD Studio', icon: Subtitles },
-    { id: 'ai', label: 'AI EPG Studio', icon: Brain },
-    { id: 'aed', label: 'AED Studio (PPV/Sports)', icon: Trophy },
-    { id: 'cloud', label: 'Cloud Sync & Jobs', icon: Cloud },
-    { id: 'alerts', label: 'Alerts & Webhooks', icon: Bell },
-    { id: 'backups', label: 'Backups & Logo Packs', icon: Archive },
-    { id: 'users', label: 'Users & XC Server', icon: Users, adminOnly: true },
+  const navGroups: Array<{ label: string; items: Array<{ id: Tab; label: string; icon: typeof Layers; adminOnly?: boolean }> }> = [
+    { label: 'Overview', items: [
+      { id: 'dashboard', label: 'Dashboard', icon: Activity },
+      { id: 'watch', label: 'Viewer preview', icon: PlayCircle },
+    ] },
+    { label: 'Build', items: [
+      { id: 'layouts', label: 'Layouts & editor', icon: Layers },
+      { id: 'guide', label: 'TV guide', icon: LayoutGrid },
+      { id: 'sources', label: 'IPTV sources', icon: Radio },
+      { id: 'epg', label: 'EPG catalog', icon: Calendar },
+    ] },
+    { label: 'Enrich', items: [
+      { id: 'metadata', label: 'Metadata hub', icon: Film },
+      { id: 'subtitles', label: 'Subtitles studio', icon: Subtitles },
+      { id: 'ai', label: 'AI EPG studio', icon: Brain },
+      { id: 'aed', label: 'AED studio', icon: Trophy },
+    ] },
+    { label: 'Operate', items: [
+      { id: 'cloud', label: 'Cloud sync', icon: Cloud },
+      { id: 'alerts', label: 'Alerts', icon: Bell },
+      { id: 'backups', label: 'Backups', icon: Archive },
+      { id: 'users', label: 'Users & XC server', icon: Users, adminOnly: true },
+    ] },
   ];
 
+  const activeItem = navGroups.flatMap((group) => group.items).find((item) => item.id === tab);
+
   return (
-    <div className="min-h-screen flex bg-slate-950 text-slate-100">
+    <div className="min-h-screen flex bg-[#080b12] text-slate-100">
       {/* Sidebar (hidden during Watch Portal Cinema Mode) */}
       {!(tab === 'watch' && cinemaMode) && (
-      <aside className="w-64 shrink-0 border-r border-slate-800 bg-slate-900/70 flex flex-col">
-        <div className="p-5 border-b border-slate-800 flex items-center gap-2.5">
-          <div className="h-9 w-9 rounded-lg bg-indigo-600/20 border border-indigo-500/40 flex items-center justify-center text-indigo-400">
+      <>
+      <div className={`fixed inset-0 z-30 bg-black/60 transition-opacity md:hidden ${sidebarOpen ? 'opacity-100' : 'pointer-events-none opacity-0'}`} onClick={() => setSidebarOpen(false)} />
+      <aside className={`fixed inset-y-0 left-0 z-40 w-72 shrink-0 border-r border-white/[.06] bg-[#0d111a] flex flex-col transition-transform md:static md:translate-x-0 ${sidebarOpen ? 'translate-x-0' : '-translate-x-full'}`}>
+        <div className="h-20 px-5 border-b border-white/[.06] flex items-center justify-between gap-2.5">
+          <div className="flex items-center gap-2.5">
+          <div className="h-9 w-9 rounded-xl bg-indigo-500/15 border border-indigo-400/30 flex items-center justify-center text-indigo-300">
             <Tv className="w-5 h-5" />
           </div>
           <div>
-            <div className="font-bold text-white leading-tight">StreamForge</div>
-            <div className="text-[11px] text-slate-400">IPTV &amp; EPG Studio</div>
+            <div className="font-semibold tracking-tight text-white leading-tight">StreamForge</div>
+            <div className="text-[11px] text-slate-500">IPTV operations</div>
           </div>
+          </div>
+          <button type="button" onClick={() => setSidebarOpen(false)} className="p-2 text-slate-500 hover:text-white md:hidden" aria-label="Close navigation"><X className="w-4 h-4" /></button>
         </div>
 
-        <nav className="flex-1 p-3 space-y-1">
-          {navItems
+        <nav className="flex-1 overflow-y-auto p-3 space-y-5">
+          {navGroups.map((group) => <div key={group.label}>
+            <div className="px-3 mb-2 text-[10px] font-semibold uppercase tracking-[.16em] text-slate-600">{group.label}</div>
+            <div className="space-y-0.5">
+            {group.items
             .filter((item) => !item.adminOnly || user.role === 'admin')
             .map((item) => {
               const Icon = item.icon;
@@ -109,41 +130,50 @@ export function App() {
                 <button
                   key={item.id}
                   type="button"
-                  onClick={() => setTab(item.id)}
-                  className={`w-full flex items-center gap-2.5 rounded-lg px-3 py-2 text-xs font-medium transition ${
+                  onClick={() => { setTab(item.id); setSidebarOpen(false); }}
+                  className={`w-full flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm transition ${
                     tab === item.id
-                      ? 'bg-indigo-600 text-white'
-                      : 'text-slate-300 hover:bg-slate-800'
+                      ? 'bg-indigo-500/15 text-indigo-200 ring-1 ring-inset ring-indigo-400/20'
+                      : 'text-slate-400 hover:bg-white/[.04] hover:text-slate-100'
                   }`}
                 >
-                  <Icon className="w-4 h-4" />
+                  <Icon className={`w-4 h-4 ${tab === item.id ? 'text-indigo-300' : 'text-slate-500'}`} />
                   {item.label}
                 </button>
               );
             })}
+            </div>
+          </div>)}
         </nav>
 
-        <div className="p-3 border-t border-slate-800 flex items-center justify-between text-xs">
-          <span className="text-slate-400 truncate">
-            {user.username} ({user.role})
-          </span>
+        <div className="p-4 border-t border-white/[.06] flex items-center gap-3">
+          <div className="h-8 w-8 rounded-full bg-slate-800 flex items-center justify-center text-xs font-semibold text-slate-300">{user.username.slice(0, 1).toUpperCase()}</div>
+          <div className="min-w-0 flex-1"><div className="text-sm text-slate-200 truncate">{user.username}</div><div className="text-[11px] text-slate-500 capitalize">{user.role}</div></div>
           <button
             type="button"
             onClick={() => {
               setStoredToken(null);
               setUser(null);
             }}
-            className="p-1.5 text-slate-400 hover:text-rose-400"
+            className="p-2 text-slate-500 hover:text-rose-400"
             title="Sign out"
           >
             <LogOut className="w-4 h-4" />
           </button>
         </div>
       </aside>
+      </>
       )}
 
       {/* Main Content */}
-      <main className="flex-1 p-6 overflow-auto">
+      <main className="min-w-0 flex-1 overflow-auto">
+        {!(tab === 'watch' && cinemaMode) && <header className="sticky top-0 z-20 h-20 border-b border-white/[.06] bg-[#080b12]/90 px-4 sm:px-8 flex items-center gap-4 backdrop-blur-xl">
+          <button type="button" onClick={() => setSidebarOpen(true)} className="p-2 -ml-2 text-slate-400 hover:text-white md:hidden" aria-label="Open navigation"><Menu className="w-5 h-5" /></button>
+          <div className="min-w-0"><div className="text-xs text-slate-500">Workspace</div><h1 className="truncate text-lg font-semibold tracking-tight text-white">{activeItem?.label}</h1></div>
+          <div className="ml-auto hidden sm:flex items-center gap-2 rounded-full border border-emerald-400/15 bg-emerald-400/[.06] px-3 py-1.5 text-xs text-emerald-300"><span className="h-1.5 w-1.5 rounded-full bg-emerald-400" /> Workspace online</div>
+        </header>}
+        <div className={tab === 'watch' && cinemaMode ? '' : 'p-4 sm:p-8'}>
+        <Suspense fallback={<div className="flex min-h-48 items-center justify-center text-sm text-slate-400">Loading workspace…</div>}>
         {tab === 'dashboard' && (
           <DashboardPage
             user={user}
@@ -169,6 +199,8 @@ export function App() {
         {tab === 'alerts' && <AlertsPage />}
         {tab === 'backups' && <SettingsBackupsPage />}
         {tab === 'users' && <UsersPage />}
+        </Suspense>
+        </div>
       </main>
     </div>
   );

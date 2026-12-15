@@ -10,4 +10,17 @@ export default defineConfig({
       '/healthz': 'http://localhost:8080',
     },
   },
+  build: {
+    rollupOptions: {
+      output: {
+        manualChunks: {
+          react: ['react', 'react-dom'],
+          query: ['@tanstack/react-query', '@tanstack/react-virtual'],
+          dnd: ['@dnd-kit/core', '@dnd-kit/sortable', '@dnd-kit/utilities'],
+          player: ['hls.js'],
+          icons: ['lucide-react'],
+        },
+      },
+    },
+  },
 });

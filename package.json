@@ -1,0 +1,8 @@
+{
+  "name": "streamforge",
+  "private": true,
+  "scripts": {
+    "roadmap:checkpoint": "node scripts/roadmap-checkpoint.mjs",
+    "verify": "node scripts/roadmap-checkpoint.mjs --verify"
+  }
+}
