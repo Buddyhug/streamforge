@@ -84,6 +84,18 @@ func IdempotencyKey(revision string) string {
 	return "publish-" + hex.EncodeToString(hash[:8])
 }
 
+func BuildManifest(publishedAt time.Time, channels []Channel) (Manifest, error) {
+	revision, err := RevisionFor(channels)
+	if err != nil {
+		return Manifest{}, err
+	}
+	manifest := NewManifest(revision, IdempotencyKey(revision), publishedAt, channels)
+	if err := manifest.Validate(); err != nil {
+		return Manifest{}, err
+	}
+	return manifest, nil
+}
+
 const (
 	StatusAccepted   = "accepted"
 	StatusRejected   = "rejected"

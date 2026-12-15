@@ -52,3 +52,14 @@ func TestRevisionAndIdempotencyAreDeterministic(t *testing.T) {
 		t.Fatalf("expected deterministic publish identifiers: %q %q", revision, other)
 	}
 }
+
+func TestBuildManifestAssignsPublishIdentity(t *testing.T) {
+	now := time.Date(2026, time.January, 2, 3, 4, 5, 0, time.UTC)
+	manifest, err := BuildManifest(now, []Channel{{ID: "news", Name: "News", Position: 1}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if manifest.Revision == "" || manifest.Idempotency != IdempotencyKey(manifest.Revision) {
+		t.Fatalf("unexpected manifest identity: %+v", manifest)
+	}
+}
