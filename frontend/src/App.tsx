@@ -42,10 +42,33 @@ const AIEPGPage = lazy(() => import('./pages/AIEPGPage').then((m) => ({ default:
 
 type Tab = 'dashboard' | 'watch' | 'layouts' | 'guide' | 'sources' | 'epg' | 'metadata' | 'subtitles' | 'ai' | 'aed' | 'cloud' | 'alerts' | 'sundayroom' | 'backups' | 'users';
 
+const TAB_IDS: ReadonlySet<string> = new Set<Tab>([
+  'dashboard',
+  'watch',
+  'layouts',
+  'guide',
+  'sources',
+  'epg',
+  'metadata',
+  'subtitles',
+  'ai',
+  'aed',
+  'cloud',
+  'alerts',
+  'sundayroom',
+  'backups',
+  'users',
+]);
+
+function tabFromHash(hash: string): Tab {
+  const candidate = hash.replace(/^#/, '');
+  return TAB_IDS.has(candidate) ? (candidate as Tab) : 'dashboard';
+}
+
 export function App() {
   const [user, setUser] = useState<UserInfo | null>(null);
   const [checkingAuth, setCheckingAuth] = useState(true);
-  const [tab, setTab] = useState<Tab>('dashboard');
+  const [tab, setTab] = useState<Tab>(() => tabFromHash(window.location.hash));
   const [cinemaMode, setCinemaMode] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(false);
 
@@ -60,6 +83,19 @@ export function App() {
       .then((u) => setUser(u))
       .catch(() => setStoredToken(null))
       .finally(() => setCheckingAuth(false));
+  }, []);
+
+  useEffect(() => {
+    const syncTabFromHistory = () => setTab(tabFromHash(window.location.hash));
+    window.addEventListener('hashchange', syncTabFromHistory);
+    window.addEventListener('popstate', syncTabFromHistory);
+    if (window.location.hash !== `#${tab}`) {
+      window.history.replaceState(null, '', `#${tab}`);
+    }
+    return () => {
+      window.removeEventListener('hashchange', syncTabFromHistory);
+      window.removeEventListener('popstate', syncTabFromHistory);
+    };
   }, []);
 
   const readinessQuery = useQuery({
@@ -114,12 +150,27 @@ export function App() {
     ] },
   ];
 
-  const activeItem = navGroups.flatMap((group) => group.items).find((item) => item.id === tab);
+  const availableTabs = new Set(
+    navGroups.flatMap((group) => group.items)
+      .filter((item) => !item.adminOnly || user.role === 'admin')
+      .map((item) => item.id),
+  );
+  const currentTab = availableTabs.has(tab) ? tab : 'dashboard';
+
+  const navigateTo = (nextTab: Tab) => {
+    if (nextTab !== currentTab) {
+      window.history.pushState(null, '', `#${nextTab}`);
+      setTab(nextTab);
+    }
+    setSidebarOpen(false);
+  };
+
+  const activeItem = navGroups.flatMap((group) => group.items).find((item) => item.id === currentTab);
 
   return (
     <div className="min-h-screen flex bg-[#080b12] text-slate-100">
       {/* Sidebar (hidden during Watch Portal Cinema Mode) */}
-      {!(tab === 'watch' && cinemaMode) && (
+      {!(currentTab === 'watch' && cinemaMode) && (
       <>
       <div className={`fixed inset-0 z-30 bg-black/60 transition-opacity md:hidden ${sidebarOpen ? 'opacity-100' : 'pointer-events-none opacity-0'}`} onClick={() => setSidebarOpen(false)} />
       <aside className={`fixed inset-y-0 left-0 z-40 w-72 shrink-0 border-r border-white/[.06] bg-[#0d111a] flex flex-col transition-transform md:static md:translate-x-0 ${sidebarOpen ? 'translate-x-0' : '-translate-x-full'}`}>
@@ -148,14 +199,15 @@ export function App() {
                 <button
                   key={item.id}
                   type="button"
-                  onClick={() => { setTab(item.id); setSidebarOpen(false); }}
+                  onClick={() => navigateTo(item.id)}
+                  aria-current={currentTab === item.id ? 'page' : undefined}
                   className={`w-full flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm transition ${
-                    tab === item.id
+                    currentTab === item.id
                       ? 'bg-indigo-500/15 text-indigo-200 ring-1 ring-inset ring-indigo-400/20'
                       : 'text-slate-400 hover:bg-white/[.04] hover:text-slate-100'
                   }`}
                 >
-                  <Icon className={`w-4 h-4 ${tab === item.id ? 'text-indigo-300' : 'text-slate-500'}`} />
+                  <Icon className={`w-4 h-4 ${currentTab === item.id ? 'text-indigo-300' : 'text-slate-500'}`} />
                   {item.label}
                 </button>
               );
@@ -185,7 +237,7 @@ export function App() {
 
       {/* Main Content */}
       <main className="min-w-0 flex-1 overflow-auto">
-        {!(tab === 'watch' && cinemaMode) && <header className="sticky top-0 z-20 h-20 border-b border-white/[.06] bg-[#080b12]/90 px-4 sm:px-8 flex items-center gap-4 backdrop-blur-xl">
+        {!(currentTab === 'watch' && cinemaMode) && <header className="sticky top-0 z-20 h-20 border-b border-white/[.06] bg-[#080b12]/90 px-4 sm:px-8 flex items-center gap-4 backdrop-blur-xl">
           <button type="button" onClick={() => setSidebarOpen(true)} className="p-2 -ml-2 text-slate-400 hover:text-white md:hidden" aria-label="Open navigation"><Menu className="w-5 h-5" /></button>
           <div className="min-w-0"><div className="text-xs text-slate-500">Workspace</div><h1 className="truncate text-lg font-semibold tracking-tight text-white">{activeItem?.label}</h1></div>
           <div
@@ -214,34 +266,34 @@ export function App() {
                 : 'Workspace attention'}
           </div>
         </header>}
-        <div className={tab === 'watch' && cinemaMode ? '' : 'p-4 sm:p-8'}>
+        <div className={currentTab === 'watch' && cinemaMode ? '' : 'p-4 sm:p-8'}>
         <Suspense fallback={<div className="flex min-h-48 items-center justify-center text-sm text-slate-400">Loading workspace…</div>}>
-        {tab === 'dashboard' && (
+        {currentTab === 'dashboard' && (
           <DashboardPage
             user={user}
             onUserUpdated={setUser}
-            onNavigate={(nextTab) => setTab(nextTab)}
+            onNavigate={(nextTab) => navigateTo(nextTab)}
           />
         )}
-        {tab === 'watch' && (
+        {currentTab === 'watch' && (
           <WatchPortalPage
             cinemaMode={cinemaMode}
             onToggleCinemaMode={() => setCinemaMode((v) => !v)}
           />
         )}
-        {tab === 'layouts' && <LayoutsPage />}
-        {tab === 'guide' && <GuidePage />}
-        {tab === 'sources' && <SourcesPage />}
-        {tab === 'epg' && <EPGPage />}
-        {tab === 'metadata' && <MetadataPage />}
-        {tab === 'subtitles' && <SubtitlesPage />}
-        {tab === 'ai' && <AIEPGPage />}
-        {tab === 'aed' && <AEDPage />}
-        {tab === 'cloud' && <CloudSyncPage />}
-        {tab === 'alerts' && <AlertsPage />}
-        {tab === 'sundayroom' && <SundayRoomPage />}
-        {tab === 'backups' && <SettingsBackupsPage />}
-        {tab === 'users' && <UsersPage />}
+        {currentTab === 'layouts' && <LayoutsPage />}
+        {currentTab === 'guide' && <GuidePage />}
+        {currentTab === 'sources' && <SourcesPage />}
+        {currentTab === 'epg' && <EPGPage />}
+        {currentTab === 'metadata' && <MetadataPage />}
+        {currentTab === 'subtitles' && <SubtitlesPage />}
+        {currentTab === 'ai' && <AIEPGPage />}
+        {currentTab === 'aed' && <AEDPage />}
+        {currentTab === 'cloud' && <CloudSyncPage />}
+        {currentTab === 'alerts' && <AlertsPage />}
+        {currentTab === 'sundayroom' && <SundayRoomPage />}
+        {currentTab === 'backups' && <SettingsBackupsPage />}
+        {currentTab === 'users' && <UsersPage />}
         </Suspense>
         </div>
       </main>
