@@ -1,6 +1,7 @@
 import { FormEvent, useState } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import {
+  AlertCircle,
   Activity,
   Brain,
   Calendar,
@@ -183,6 +184,25 @@ export function DashboardPage({ user, onUserUpdated, onNavigate }: DashboardPage
           </button>
         </div>
       </div>
+
+      {dashboardQuery.isError && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-rose-500/25 bg-rose-500/[0.06] px-4 py-3" role="alert">
+          <div className="flex items-start gap-2.5">
+            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-300" />
+            <div>
+              <p className="text-sm font-semibold text-rose-200">Live dashboard data is unavailable</p>
+              <p className="mt-0.5 text-xs text-rose-300/80">The workspace is still open, but these metrics may be stale until the API responds again.</p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => void dashboardQuery.refetch()}
+            className="rounded-lg border border-rose-400/30 bg-rose-400/10 px-3 py-1.5 text-xs font-semibold text-rose-200 hover:bg-rose-400/20"
+          >
+            Retry dashboard
+          </button>
+        </div>
+      )}
 
       {/* KPI Metric Cards */}
       <div className="grid grid-cols-2 lg:grid-cols-6 gap-3">
