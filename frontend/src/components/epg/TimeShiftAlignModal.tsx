@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import Hls from 'hls.js';
 import { Check, Clock, Loader2, Radio, X } from 'lucide-react';
 import { useMutation } from '@tanstack/react-query';
 import { api } from '../../api/client';
+import { loadHls, type HlsInstance } from '../../lib/hls';
 import type { GuideChannel } from '../../types/api';
 
 interface TimeShiftAlignModalProps {
@@ -42,7 +42,7 @@ export function TimeShiftAlignModal({
 
   useEffect(() => {
     let cancelled = false;
-    let hls: Hls | null = null;
+    let hls: HlsInstance | null = null;
 
     async function load() {
       setLoadingVideo(true);
@@ -53,7 +53,8 @@ export function TimeShiftAlignModal({
         const video = videoRef.current;
         if (!video) return;
 
-        if (res.is_hls && Hls.isSupported()) {
+        const Hls = res.is_hls ? (await loadHls()).default : null;
+        if (Hls?.isSupported()) {
           hls = new Hls({ enableWorker: true, lowLatencyMode: true });
           hls.loadSource(res.stream_url);
           hls.attachMedia(video);

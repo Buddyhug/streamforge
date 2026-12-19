@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
-import Hls from 'hls.js';
 import {
   ChevronLeft,
   ChevronRight,
@@ -18,6 +17,7 @@ import {
   X,
 } from 'lucide-react';
 import { api } from '../api/client';
+import { loadHls, type HlsInstance } from '../lib/hls';
 import type { GuideChannel, SubtitleTrack, WatchSeriesItem } from '../types/api';
 
 interface WatchPortalPageProps {
@@ -191,26 +191,43 @@ export function WatchPortalPage({ cinemaMode, onToggleCinemaMode }: WatchPortalP
   useEffect(() => {
     const video = videoRef.current;
     if (!video || !activeStream) return;
+    const activeVideo: HTMLVideoElement = video;
+    const stream: ActiveStream = activeStream;
 
-    let hls: Hls | null = null;
-    if (activeStream.isHls && Hls.isSupported()) {
-      hls = new Hls({ enableWorker: true, lowLatencyMode: true });
-      hls.loadSource(activeStream.streamUrl);
-      hls.attachMedia(video);
-      hls.on(Hls.Events.MANIFEST_PARSED, () => {
-        void video.play().catch(() => {});
-      });
-      hls.on(Hls.Events.ERROR, (_ev, data) => {
-        if (data.fatal) {
-          setPlayerErr(`Stream playback error (${data.details}). Try another channel or HD stream.`);
+    let cancelled = false;
+    let hls: HlsInstance | null = null;
+
+    async function attachStream() {
+      if (stream.isHls) {
+        const Hls = (await loadHls()).default;
+        if (cancelled) return;
+        if (Hls.isSupported()) {
+          hls = new Hls({ enableWorker: true, lowLatencyMode: true });
+          hls.loadSource(stream.streamUrl);
+          hls.attachMedia(activeVideo);
+          hls.on(Hls.Events.MANIFEST_PARSED, () => {
+            if (!cancelled) void activeVideo.play().catch(() => {});
+          });
+          hls.on(Hls.Events.ERROR, (_ev, data) => {
+            if (!cancelled && data.fatal) {
+              setPlayerErr(`Stream playback error (${data.details}). Try another channel or HD stream.`);
+            }
+          });
+          return;
         }
-      });
-    } else {
-      video.src = activeStream.streamUrl;
-      void video.play().catch(() => {});
+      }
+      if (!cancelled) {
+        activeVideo.src = stream.streamUrl;
+        void activeVideo.play().catch(() => {});
+      }
     }
 
+    void attachStream().catch(() => {
+      if (!cancelled) setPlayerErr('Could not load the browser playback engine. Try again or use an IPTV player.');
+    });
+
     return () => {
+      cancelled = true;
       if (hls) hls.destroy();
     };
   }, [activeStream]);

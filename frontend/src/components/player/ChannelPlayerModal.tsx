@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
-import Hls from 'hls.js';
 import { AlertCircle, History, Loader2, Radio, Subtitles, Volume2, VolumeX, X } from 'lucide-react';
 import { api } from '../../api/client';
+import { loadHls, type HlsInstance } from '../../lib/hls';
 import type { SubtitleTrack } from '../../types/api';
 
 interface ChannelPlayerModalProps {
@@ -41,7 +41,7 @@ export function ChannelPlayerModal({
 
   useEffect(() => {
     let cancelled = false;
-    let hls: Hls | null = null;
+    let hls: HlsInstance | null = null;
 
     async function boot() {
       setLoading(true);
@@ -58,7 +58,8 @@ export function ChannelPlayerModal({
         const video = videoRef.current;
         if (!video) return;
 
-        if (res.is_hls && Hls.isSupported()) {
+        const Hls = res.is_hls ? (await loadHls()).default : null;
+        if (Hls?.isSupported()) {
           hls = new Hls({
             enableWorker: true,
             lowLatencyMode: true,
