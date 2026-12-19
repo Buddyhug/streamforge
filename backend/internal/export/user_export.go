@@ -68,6 +68,16 @@ type credPair struct {
 	password string
 }
 
+// UserM3UOptions controls optional per-user stream URL rendering. When proxy mode
+// is enabled, stream entries point back to StreamForge instead of exposing the
+// decrypted upstream provider URL in the playlist.
+type UserM3UOptions struct {
+	ProxyStreams bool
+	ProxyBaseURL string
+	XCUsername   string
+	XCPassword   string
+}
+
 // ResolveUserCredentials loads all decrypted per-user upstream source credentials for userID.
 func (s *Service) ResolveUserCredentials(ctx context.Context, userID uuid.UUID) (map[uuid.UUID]credPair, error) {
 	rows, err := s.pool.Query(ctx, `
@@ -103,6 +113,12 @@ func (s *Service) ResolveUserCredentials(ctx context.Context, userID uuid.UUID) 
 // StreamLayoutM3UForUser writes a trimmed M3U8 playlist with optional per-user credential swapping.
 // If userID is nil, default provider credentials from the source snapshot are used.
 func (s *Service) StreamLayoutM3UForUser(ctx context.Context, layoutID uuid.UUID, userID *uuid.UUID, w io.Writer) (int, error) {
+	return s.StreamLayoutM3UForUserWithOptions(ctx, layoutID, userID, UserM3UOptions{}, w)
+}
+
+// StreamLayoutM3UForUserWithOptions writes a user-scoped playlist and optionally
+// replaces each upstream URL with StreamForge's authenticated local proxy URL.
+func (s *Service) StreamLayoutM3UForUserWithOptions(ctx context.Context, layoutID uuid.UUID, userID *uuid.UUID, opts UserM3UOptions, w io.Writer) (int, error) {
 	var userCreds map[uuid.UUID]credPair
 	if userID != nil && *userID != uuid.Nil {
 		var err error
@@ -114,6 +130,7 @@ func (s *Service) StreamLayoutM3UForUser(ctx context.Context, layoutID uuid.UUID
 
 	rows, err := s.pool.Query(ctx, `
 		SELECT
+			lc.xc_stream_id,
 			pc.source_id,
 			lc.custom_name,
 			lg.name,
@@ -145,12 +162,14 @@ func (s *Service) StreamLayoutM3UForUser(ctx context.Context, layoutID uuid.UUID
 	count := 0
 	for rows.Next() {
 		var (
+			streamID   int
 			sourceID   uuid.UUID
 			row        M3UChannelRow
 			urlEnc     []byte
 			catchupRaw []byte
 		)
 		if err := rows.Scan(
+			&streamID,
 			&sourceID,
 			&row.CustomName,
 			&row.GroupName,
@@ -170,6 +189,9 @@ func (s *Service) StreamLayoutM3UForUser(ctx context.Context, layoutID uuid.UUID
 			streamURL = SwapStreamCredentials(streamURL, cp.username, cp.password)
 		}
 		row.StreamURL = streamURL
+		if opts.ProxyStreams && opts.ProxyBaseURL != "" && opts.XCUsername != "" && opts.XCPassword != "" && streamID > 0 {
+			row.StreamURL = BuildProxyStreamURL(opts.ProxyBaseURL, opts.XCUsername, opts.XCPassword, streamID)
+		}
 		if len(catchupRaw) > 0 {
 			_ = json.Unmarshal(catchupRaw, &row.CatchupAttrs)
 		}
@@ -183,4 +205,16 @@ func (s *Service) StreamLayoutM3UForUser(ctx context.Context, layoutID uuid.UUID
 		return count, err
 	}
 	return count, bw.Flush()
+}
+
+// BuildProxyStreamURL returns the local XC-compatible URL for one live stream.
+// Keeping this helper in the export package makes the URL policy testable without
+// requiring a database-backed XC server.
+func BuildProxyStreamURL(baseURL, username, password string, streamID int) string {
+	return fmt.Sprintf("%s/live/%s/%s/%d.ts",
+		strings.TrimRight(baseURL, "/"),
+		url.PathEscape(username),
+		url.PathEscape(password),
+		streamID,
+	)
 }

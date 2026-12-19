@@ -658,7 +658,24 @@ func (s *Server) handleGetM3U(w http.ResponseWriter, r *http.Request) {
 
 	w.Header().Set("Content-Type", "application/x-mpegURL; charset=utf-8")
 	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s.m3u8"`, user.XCUsername))
-	_, _ = s.exportSvc.StreamLayoutM3UForUser(r.Context(), *user.LayoutID, &user.ID, w)
+	options := export.UserM3UOptions{}
+	if user.ProxyStreams {
+		proxyBaseURL := strings.TrimRight(strings.TrimSpace(s.GetPublicBaseURL()), "/")
+		if proxyBaseURL == "" {
+			scheme := "http"
+			if r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") {
+				scheme = "https"
+			}
+			proxyBaseURL = scheme + "://" + r.Host
+		}
+		options = export.UserM3UOptions{
+			ProxyStreams: true,
+			ProxyBaseURL: proxyBaseURL,
+			XCUsername:   user.XCUsername,
+			XCPassword:   user.XCPassword,
+		}
+	}
+	_, _ = s.exportSvc.StreamLayoutM3UForUserWithOptions(r.Context(), *user.LayoutID, &user.ID, options, w)
 }
 
 func (s *Server) handleXMLTV(w http.ResponseWriter, r *http.Request) {

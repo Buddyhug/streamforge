@@ -288,5 +288,21 @@ func TestPhase4XCServerCompliance(t *testing.T) {
 	if string(streamBytes) != "MOCK-TS-STREAM-PAYLOAD" {
 		t.Fatalf("unexpected proxied payload: %q", string(streamBytes))
 	}
+
+	// 10. Proxy-mode M3U must reference StreamForge's local proxy rather than
+	// leaking the decrypted upstream provider URL into the playlist.
+	resp, err = clientNoRedirect.Get(fmt.Sprintf("%s/get.php?username=%s&password=%s&type=m3u_plus&output=ts", ts.URL, u.XCUsername, u.XCPassword))
+	if err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("proxy-mode get.php failed: status=%d err=%v", resp.StatusCode, err)
+	}
+	m3uBytes, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	m3uOutput := string(m3uBytes)
+	if !strings.Contains(m3uOutput, fmt.Sprintf("https://xc.example.com/live/%s/%s/%s.ts", u.XCUsername, u.XCPassword, streamIDNum.String())) {
+		t.Fatalf("proxy-mode M3U missing local proxy URL:\n%s", m3uOutput)
+	}
+	if strings.Contains(m3uOutput, mockUpstream.URL) || strings.Contains(m3uOutput, "up_user") || strings.Contains(m3uOutput, "up_pass") {
+		t.Fatalf("proxy-mode M3U leaked upstream provider URL or credentials:\n%s", m3uOutput)
+	}
 	t.Log("Phase 4 XC Server compliance verified: auth, live cats/streams JSON types, Base64 EPG, 302 redirect, proxy mode, VOD/Series filtering, get.php, xmltv.php")
 }
