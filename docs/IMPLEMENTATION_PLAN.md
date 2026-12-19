@@ -42,3 +42,7 @@ Execute phases sequentially. Mark items `[x]` only after unit/integration tests 
 ## Phase 6: Production Delivery Hardening
 - [x] **6.1 Release-safe frontend delivery:** Serve the HTML shell with no-cache headers, cache content-hashed assets immutably, and recover gracefully from stale lazy-loaded chunks after a deployment.
 - [x] **Phase 6 Verification:** Validate Nginx configuration and emitted cache headers, then pass frontend typecheck/build and the complete PostgreSQL/Redis-backed backend suite.
+
+## Phase 7: API Response Security Baseline
+- [x] **7.1 Consistent response protections:** Apply backend security headers to editor, health, and XC responses, including MIME sniffing, framing, referrer, and browser capability restrictions.
+- [x] **Phase 7 Verification:** Add focused middleware tests, run the complete backend suite, and pass the frontend verification/build checkpoint.
