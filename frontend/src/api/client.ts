@@ -39,6 +39,7 @@ import type {
   ProviderCategory,
   ProviderChannel,
   QualityDeduplicateResult,
+  ReadinessResponse,
   RegionOption,
   RegionalGroupResult,
   Source,
@@ -133,6 +134,19 @@ export const api = {
       method: 'POST',
     }),
   getDashboard: () => request<DashboardResponse>('/api/v1/dashboard'),
+  getReadiness: async (): Promise<ReadinessResponse> => {
+    const res = await fetch('/readyz', { cache: 'no-store' });
+    let payload: ReadinessResponse;
+    try {
+      payload = (await res.json()) as ReadinessResponse;
+    } catch {
+      throw new Error(`Readiness probe failed (${res.status})`);
+    }
+    if (!res.ok && payload.status !== 'not_ready') {
+      throw new Error(`Readiness probe failed (${res.status})`);
+    }
+    return payload;
+  },
   listLanguages: () => request<{ languages: LanguageOption[] }>('/api/v1/languages'),
 
   // Logos

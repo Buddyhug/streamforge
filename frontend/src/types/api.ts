@@ -569,6 +569,15 @@ export interface DashboardResponse {
   ai_settings: AISettings | null;
 }
 
+export interface ReadinessResponse {
+  status: 'ready' | 'not_ready';
+  dependencies: {
+    database: 'ok' | 'unavailable';
+    redis: 'ok' | 'unavailable' | 'not_configured';
+  };
+  time: string;
+}
+
 export interface AlertWebhook {
   id: string;
   name: string;
