@@ -193,6 +193,27 @@ func TestPhase9EPGExperienceUpgrades(t *testing.T) {
 		t.Fatalf("expected primary + fallback + gap filler + TVMaze poster in guide, got:\n%s", guideText)
 	}
 
+	// Pagination and search must cover channels outside the first page.
+	for _, tc := range []struct {
+		query string
+		wantID uuid.UUID
+		more bool
+	}{
+		{"?limit=1&page=1", lc1ID, true},
+		{"?limit=1&page=2", lc2ID, false},
+		{"?limit=1&q=Sports%202", lc2ID, false},
+		{"?limit=1&q=Championship", lc1ID, false},
+	} {
+		res := doReq(http.MethodGet, "/api/v1/layouts/"+layoutID.String()+"/guide"+tc.query, nil)
+		var body struct {
+			Channels []guideChannelDTO `json:"channels"`
+			HasMore bool `json:"has_more"`
+		}
+		if res.Code != http.StatusOK || json.Unmarshal(res.Body.Bytes(), &body) != nil || len(body.Channels) != 1 || body.Channels[0].ID != tc.wantID || body.HasMore != tc.more {
+			t.Fatalf("guide %s: status=%d body=%s", tc.query, res.Code, res.Body.String())
+		}
+	}
+
 	// Also verify trimmed XMLTV export includes fallback & gap filler
 	xmlRes := doReq(http.MethodGet, "/api/v1/layouts/"+layoutID.String()+"/export/xmltv", nil)
 	if xmlRes.Code != http.StatusOK {

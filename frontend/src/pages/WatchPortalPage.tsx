@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import {
   ChevronLeft,
@@ -34,6 +34,7 @@ interface ActiveStream {
   isHls: boolean;
   subtitles: SubtitleTrack[];
   channelIndex?: number;
+  channelId?: string;
 }
 
 export function WatchPortalPage({ cinemaMode, onToggleCinemaMode }: WatchPortalPageProps) {
@@ -42,6 +43,13 @@ export function WatchPortalPage({ cinemaMode, onToggleCinemaMode }: WatchPortalP
   const [selectedSourceId, setSelectedSourceId] = useState('');
   const [selectedGroup, setSelectedGroup] = useState('');
   const [liveSearch, setLiveSearch] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
+  const [livePage, setLivePage] = useState(1);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => setDebouncedSearch(liveSearch.trim()), 300);
+    return () => window.clearTimeout(timer);
+  }, [liveSearch]);
 
   // VOD Movies & Series state
   const [movieCategory, setMovieCategory] = useState('');
@@ -77,8 +85,8 @@ export function WatchPortalPage({ cinemaMode, onToggleCinemaMode }: WatchPortalP
   }, [selectedSourceId, vodSources]);
 
   const guideQuery = useQuery({
-    queryKey: ['watch-live-guide', selectedLayoutId],
-    queryFn: () => api.getLayoutGuide(selectedLayoutId, { hours: 4 }),
+    queryKey: ['watch-live-guide', selectedLayoutId, selectedGroup, debouncedSearch, livePage],
+    queryFn: () => api.getLayoutGuide(selectedLayoutId, { hours: 4, groupId: selectedGroup || undefined, q: debouncedSearch, page: livePage, limit: 120 }),
     enabled: section === 'live' && Boolean(selectedLayoutId),
     refetchInterval: 60000,
   });
@@ -115,30 +123,8 @@ export function WatchPortalPage({ cinemaMode, onToggleCinemaMode }: WatchPortalP
     enabled: Boolean(selectedSourceId && activeSeries),
   });
 
-  const liveChannels = useMemo(() => {
-    const all = guideQuery.data?.channels ?? [];
-    const q = liveSearch.trim().toLowerCase();
-    return all.filter((ch) => {
-      if (selectedGroup && ch.group_name !== selectedGroup) return false;
-      if (
-        q &&
-        !ch.custom_name.toLowerCase().includes(q) &&
-        !ch.group_name.toLowerCase().includes(q) &&
-        !ch.programmes.some((p) => p.title.toLowerCase().includes(q))
-      ) {
-        return false;
-      }
-      return true;
-    });
-  }, [guideQuery.data?.channels, selectedGroup, liveSearch]);
-
-  const liveGroups = useMemo(() => {
-    const set = new Set<string>();
-    for (const ch of guideQuery.data?.channels ?? []) {
-      if (ch.group_name) set.add(ch.group_name);
-    }
-    return Array.from(set);
-  }, [guideQuery.data?.channels]);
+  const liveChannels = guideQuery.data?.channels ?? [];
+  const liveGroups = guideQuery.data?.groups ?? [];
 
   const playChannelMut = useMutation({
     mutationFn: async (opts: { ch: GuideChannel; idx: number }) => {
@@ -158,6 +144,7 @@ export function WatchPortalPage({ cinemaMode, onToggleCinemaMode }: WatchPortalP
         isHls: res.is_hls,
         subtitles: [],
         channelIndex: idx,
+        channelId: ch.id,
       });
     },
     onError: (err) => setPlayerErr((err as Error).message),
@@ -233,8 +220,9 @@ export function WatchPortalPage({ cinemaMode, onToggleCinemaMode }: WatchPortalP
   }, [activeStream]);
 
   const zapChannel = (delta: number) => {
-    if (activeStream?.channelIndex == null || liveChannels.length === 0) return;
-    const nextIdx = (activeStream.channelIndex + delta + liveChannels.length) % liveChannels.length;
+    const currentIdx = liveChannels.findIndex((channel) => channel.id === activeStream?.channelId);
+    if (currentIdx < 0 || liveChannels.length === 0) return;
+    const nextIdx = (currentIdx + delta + liveChannels.length) % liveChannels.length;
     playChannelMut.mutate({ ch: liveChannels[nextIdx], idx: nextIdx });
   };
 
@@ -286,6 +274,7 @@ export function WatchPortalPage({ cinemaMode, onToggleCinemaMode }: WatchPortalP
               onChange={(e) => {
                 setSelectedLayoutId(e.target.value);
                 setSelectedGroup('');
+                setLivePage(1);
               }}
               className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs text-white"
             >
@@ -337,7 +326,7 @@ export function WatchPortalPage({ cinemaMode, onToggleCinemaMode }: WatchPortalP
               )}
             </div>
             <div className="flex items-center gap-2 shrink-0">
-              {activeStream.channelIndex != null && (
+              {activeStream.channelId && liveChannels.some((channel) => channel.id === activeStream.channelId) && (
                 <>
                   <button
                     type="button"
@@ -411,7 +400,7 @@ export function WatchPortalPage({ cinemaMode, onToggleCinemaMode }: WatchPortalP
               <input
                 type="text"
                 value={liveSearch}
-                onChange={(e) => setLiveSearch(e.target.value)}
+                onChange={(e) => { setLiveSearch(e.target.value); setLivePage(1); }}
                 placeholder="Search live channels or what's on now..."
                 className="w-full rounded-lg border border-slate-700 bg-slate-900 pl-8 pr-3 py-1.5 text-xs text-white focus:border-indigo-500 focus:outline-none"
               />
@@ -420,27 +409,27 @@ export function WatchPortalPage({ cinemaMode, onToggleCinemaMode }: WatchPortalP
             <div className="flex flex-wrap gap-1.5">
               <button
                 type="button"
-                onClick={() => setSelectedGroup('')}
+                onClick={() => { setSelectedGroup(''); setLivePage(1); }}
                 className={`rounded-full px-3 py-1 text-xs font-medium transition ${
                   selectedGroup === ''
                     ? 'bg-indigo-600 text-white'
                     : 'bg-slate-900 border border-slate-800 text-slate-300 hover:border-slate-700'
                 }`}
               >
-                All ({guideQuery.data?.channels.length ?? 0})
+                All
               </button>
               {liveGroups.map((g) => (
                 <button
-                  key={g}
+                  key={g.id}
                   type="button"
-                  onClick={() => setSelectedGroup(g)}
+                  onClick={() => { setSelectedGroup(g.id); setLivePage(1); }}
                   className={`rounded-full px-3 py-1 text-xs font-medium transition ${
-                    selectedGroup === g
+                    selectedGroup === g.id
                       ? 'bg-indigo-600 text-white'
                       : 'bg-slate-900 border border-slate-800 text-slate-300 hover:border-slate-700'
                   }`}
                 >
-                  {g}
+                  {g.name}
                 </button>
               ))}
             </div>
@@ -453,7 +442,7 @@ export function WatchPortalPage({ cinemaMode, onToggleCinemaMode }: WatchPortalP
             </div>
           ) : (
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3">
-              {liveChannels.slice(0, 120).map((ch, idx) => {
+              {liveChannels.map((ch, idx) => {
                 const nowMs = Date.now();
                 const onNow = ch.programmes.find(
                   (p) => new Date(p.start_time).getTime() <= nowMs && new Date(p.stop_time).getTime() > nowMs,
@@ -511,6 +500,13 @@ export function WatchPortalPage({ cinemaMode, onToggleCinemaMode }: WatchPortalP
               })}
             </div>
           )}
+          {guideQuery.isError && <p role="alert" className="text-sm text-rose-300">Could not load live channels. Please try again.</p>}
+          {!guideQuery.isLoading && !guideQuery.isError && liveChannels.length === 0 && <p className="text-sm text-slate-400">No channels found.</p>}
+          <div className="flex items-center gap-3 text-sm text-slate-300" aria-label="Live channel pages">
+            <button type="button" disabled={livePage === 1 || guideQuery.isFetching} onClick={() => setLivePage((page) => page - 1)} className="rounded border border-slate-700 px-3 py-1 disabled:opacity-40">Previous</button>
+            <span>Page {livePage} · {liveChannels.length} channels shown</span>
+            <button type="button" disabled={!guideQuery.data?.has_more || guideQuery.isFetching} onClick={() => setLivePage((page) => page + 1)} className="rounded border border-slate-700 px-3 py-1 disabled:opacity-40">Next</button>
+          </div>
         </div>
       )}
 

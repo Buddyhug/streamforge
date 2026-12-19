@@ -608,13 +608,16 @@ export const api = {
     }),
   getLayoutGuide: (
     layoutId: string,
-    opts: { hours?: number; offsetHours?: number; groupId?: string | null; lang?: string } = {},
+    opts: { hours?: number; offsetHours?: number; groupId?: string | null; lang?: string; page?: number; limit?: number; q?: string } = {},
   ) => {
     const params = new URLSearchParams();
     if (opts.hours) params.set('hours', String(opts.hours));
     if (opts.offsetHours) params.set('offset_hours', String(opts.offsetHours));
     if (opts.groupId) params.set('group_id', opts.groupId);
     if (opts.lang) params.set('lang', opts.lang);
+    if (opts.page) params.set('page', String(opts.page));
+    if (opts.limit) params.set('limit', String(opts.limit));
+    if (opts.q) params.set('q', opts.q);
     const qs = params.toString();
     return request<LayoutGuideResponse>(`/api/v1/layouts/${layoutId}/guide${qs ? `?${qs}` : ''}`);
   },

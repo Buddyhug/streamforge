@@ -535,6 +535,8 @@ export interface LayoutGuideResponse {
   epg_format_config: EPGFormatConfig;
   groups: Array<{ id: string; name: string }>;
   channels: GuideChannel[];
+  page: number;
+  has_more: boolean;
 }
 
 export interface ActiveXCConnection {
