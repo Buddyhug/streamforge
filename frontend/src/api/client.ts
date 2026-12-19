@@ -55,6 +55,7 @@ import type {
   SundayRoomAcknowledgement,
   SundayRoomManifest,
   SundayRoomGuideChannel,
+  SundayRoomPublishHistory,
   VODMovieItem,
   WatchCatalog,
   WatchSeason,
@@ -966,6 +967,8 @@ export const api = {
   }),
 
   listSundayRoomDestinations: () => request<SundayRoomDestination[]>('/api/v1/sundayroom/destinations'),
+  listSundayRoomHistory: (id: string, limit = 20) =>
+    request<SundayRoomPublishHistory[]>(`/api/v1/sundayroom/destinations/${id}/history?limit=${limit}`),
   createSundayRoomDestination: (payload: { name: string; endpoint: string; credential: string }) =>
     request<SundayRoomDestination>('/api/v1/sundayroom/destinations', {
       method: 'POST',

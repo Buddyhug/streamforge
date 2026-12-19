@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { CheckCircle2, ExternalLink, Send, Trash2 } from 'lucide-react';
+import { CheckCircle2, ExternalLink, History, Send, Trash2 } from 'lucide-react';
 import { api } from '../api/client';
 
 export function SundayRoomPage() {
@@ -17,6 +17,11 @@ export function SundayRoomPage() {
     queryFn: api.listSundayRoomDestinations,
   });
   const layouts = useQuery({ queryKey: ['layouts'], queryFn: api.listLayouts });
+  const history = useQuery({
+    queryKey: ['sundayroom-history', destinationId],
+    queryFn: () => api.listSundayRoomHistory(destinationId),
+    enabled: Boolean(destinationId),
+  });
   const selectedLayout = layoutId || layouts.data?.layouts?.[0]?.id || '';
   const selectedLayoutName = layouts.data?.layouts?.find((layout) => layout.id === selectedLayout)?.name;
 
@@ -32,7 +37,11 @@ export function SundayRoomPage() {
 
   const remove = useMutation({
     mutationFn: (id: string) => api.deleteSundayRoomDestination(id),
-    onSuccess: () => void queryClient.invalidateQueries({ queryKey: ['sundayroom-destinations'] }),
+    onSuccess: () => {
+      if (destinationId) setDestinationId('');
+      void queryClient.invalidateQueries({ queryKey: ['sundayroom-destinations'] });
+      void queryClient.invalidateQueries({ queryKey: ['sundayroom-history'] });
+    },
     onError: (error) => setFeedback(error instanceof Error ? error.message : 'Could not remove destination'),
   });
 
@@ -47,6 +56,7 @@ export function SundayRoomPage() {
       const count = ack.channel_count == null ? '' : ` ${ack.channel_count} channels`;
       setFeedback(`Published${count} from ${selectedLayoutName ?? 'the selected layout'} — ${ack.status}.`);
       void queryClient.invalidateQueries({ queryKey: ['sundayroom-destinations'] });
+      void queryClient.invalidateQueries({ queryKey: ['sundayroom-history', destinationId] });
     },
     onError: (error) => setFeedback(error instanceof Error ? error.message : 'Could not publish layout'),
   });
@@ -204,6 +214,45 @@ export function SundayRoomPage() {
           ) : (
             <div className="rounded-xl border border-dashed border-white/10 p-6 text-center text-sm text-slate-500">
               No SundayRoom destination connected yet.
+            </div>
+          )}
+
+          {destinationId && (
+            <div className="rounded-xl border border-white/[.07] bg-black/10 p-4">
+              <div className="flex items-center gap-2">
+                <History className="h-4 w-4 text-indigo-300" />
+                <div>
+                  <h4 className="text-sm font-semibold text-white">Publish history</h4>
+                  <p className="text-xs text-slate-500">Recent acknowledgements for the selected destination.</p>
+                </div>
+              </div>
+              {history.isLoading ? (
+                <p className="mt-3 text-xs text-slate-500">Loading publish history…</p>
+              ) : history.data?.length ? (
+                <div className="mt-3 space-y-2">
+                  {history.data.map((item) => {
+                    const accepted = item.status === 'accepted';
+                    return (
+                      <div key={item.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-white/[.06] px-3 py-2">
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2 text-xs text-slate-300">
+                            <span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider ${accepted ? 'bg-emerald-400/10 text-emerald-300' : 'bg-amber-400/10 text-amber-300'}`}>
+                              {item.status}
+                            </span>
+                            <span className="truncate font-mono text-slate-400">{item.revision}</span>
+                          </div>
+                          <div className="mt-1 text-[11px] text-slate-500">
+                            {item.channel_count} channels · {new Date(item.created_at).toLocaleString()}
+                            {item.message ? ` · ${item.message}` : ''}
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              ) : (
+                <p className="mt-3 text-xs text-slate-500">No acknowledgements yet.</p>
+              )}
             </div>
           )}
         </section>

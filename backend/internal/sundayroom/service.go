@@ -26,6 +26,17 @@ type DestinationView struct {
 	LastPublishedAt *time.Time `json:"last_published_at,omitempty"`
 }
 
+type PublishHistoryView struct {
+	ID           uuid.UUID `json:"id"`
+	Revision     string    `json:"revision"`
+	Idempotency  string    `json:"idempotency_key"`
+	Status       string    `json:"status"`
+	Message      string    `json:"message,omitempty"`
+	ChannelCount int       `json:"channel_count"`
+	PublishedAt  time.Time `json:"published_at"`
+	CreatedAt    time.Time `json:"created_at"`
+}
+
 func NewService(pool *pgxpool.Pool, cipher *crypto.Cipher) *Service {
 	return &Service{pool: pool, cipher: cipher}
 }
@@ -97,10 +108,23 @@ func (s *Service) Credential(ctx context.Context, id uuid.UUID) (DestinationView
 }
 
 func (s *Service) RecordAcknowledgement(ctx context.Context, id uuid.UUID, ack Acknowledgement, publishedAt time.Time) error {
+	return s.RecordAcknowledgementWithChannelCount(ctx, id, ack, publishedAt, 0)
+}
+
+func (s *Service) RecordAcknowledgementWithChannelCount(ctx context.Context, id uuid.UUID, ack Acknowledgement, publishedAt time.Time, channelCount int) error {
 	if ack.Status != StatusAccepted && ack.Status != StatusRejected && ack.Status != StatusSuperseded {
 		return fmt.Errorf("invalid acknowledgement status %q", ack.Status)
 	}
-	_, err := s.pool.Exec(ctx, `
+	if channelCount < 0 {
+		return fmt.Errorf("channel count cannot be negative")
+	}
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("begin SundayRoom acknowledgement transaction: %w", err)
+	}
+	defer tx.Rollback(ctx)
+
+	result, err := tx.Exec(ctx, `
 		UPDATE sundayroom_destinations
 		SET last_revision = $2, last_status = $3, last_message = $4, last_published_at = $5, updated_at = NOW()
 		WHERE id = $1
@@ -108,7 +132,57 @@ func (s *Service) RecordAcknowledgement(ctx context.Context, id uuid.UUID, ack A
 	if err != nil {
 		return fmt.Errorf("record SundayRoom acknowledgement: %w", err)
 	}
+	if result.RowsAffected() == 0 {
+		return fmt.Errorf("SundayRoom destination not found")
+	}
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO sundayroom_publish_history
+			(destination_id, revision, idempotency_key, status, message, channel_count, published_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7)
+	`, id, ack.Revision, ack.Idempotency, ack.Status, ack.Message, channelCount, publishedAt); err != nil {
+		return fmt.Errorf("record SundayRoom publish history: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("commit SundayRoom acknowledgement: %w", err)
+	}
 	return nil
+}
+
+func normalizeHistoryLimit(limit int) int {
+	if limit <= 0 {
+		return 20
+	}
+	if limit > 100 {
+		return 100
+	}
+	return limit
+}
+
+func (s *Service) ListPublishHistory(ctx context.Context, id uuid.UUID, limit int) ([]PublishHistoryView, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT id, revision, idempotency_key, status, message, channel_count, published_at, created_at
+		FROM sundayroom_publish_history
+		WHERE destination_id = $1
+		ORDER BY created_at DESC
+		LIMIT $2
+	`, id, normalizeHistoryLimit(limit))
+	if err != nil {
+		return nil, fmt.Errorf("list SundayRoom publish history: %w", err)
+	}
+	defer rows.Close()
+
+	history := make([]PublishHistoryView, 0)
+	for rows.Next() {
+		var item PublishHistoryView
+		if err := rows.Scan(&item.ID, &item.Revision, &item.Idempotency, &item.Status, &item.Message, &item.ChannelCount, &item.PublishedAt, &item.CreatedAt); err != nil {
+			return nil, fmt.Errorf("scan SundayRoom publish history: %w", err)
+		}
+		history = append(history, item)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate SundayRoom publish history: %w", err)
+	}
+	return history, nil
 }
 
 func (s *Service) DeleteDestination(ctx context.Context, id uuid.UUID) error {
@@ -131,7 +205,7 @@ func (s *Service) Publish(ctx context.Context, id uuid.UUID, manifest Manifest, 
 	if err != nil {
 		return Acknowledgement{}, err
 	}
-	if err := s.RecordAcknowledgement(ctx, id, ack, manifest.PublishedAt); err != nil {
+	if err := s.RecordAcknowledgementWithChannelCount(ctx, id, ack, manifest.PublishedAt, len(manifest.Channels)); err != nil {
 		return Acknowledgement{}, err
 	}
 	return ack, nil

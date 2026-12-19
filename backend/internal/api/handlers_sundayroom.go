@@ -188,6 +188,32 @@ func (s *Server) handleListSundayRoomDestinations(w http.ResponseWriter, r *http
 	writeJSON(w, http.StatusOK, destinations)
 }
 
+func (s *Server) handleListSundayRoomHistory(w http.ResponseWriter, r *http.Request) {
+	if s.sundayroomSvc == nil {
+		writeError(w, http.StatusNotImplemented, "sundayroom_unconfigured", "SundayRoom publishing is not configured")
+		return
+	}
+	id, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_destination_id", "destination id is invalid")
+		return
+	}
+	limit := 20
+	if rawLimit := strings.TrimSpace(r.URL.Query().Get("limit")); rawLimit != "" {
+		limit, err = strconv.Atoi(rawLimit)
+		if err != nil || limit < 1 || limit > 100 {
+			writeError(w, http.StatusBadRequest, "invalid_history_limit", "limit must be between 1 and 100")
+			return
+		}
+	}
+	history, err := s.sundayroomSvc.ListPublishHistory(r.Context(), id, limit)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "publish_history_failed", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, history)
+}
+
 func (s *Server) handleCreateSundayRoomDestination(w http.ResponseWriter, r *http.Request) {
 	if s.sundayroomSvc == nil {
 		writeError(w, http.StatusNotImplemented, "sundayroom_unconfigured", "SundayRoom publishing is not configured")

@@ -218,6 +218,7 @@ func (s *Server) Router() http.Handler {
 				r.Put("/tv-setup/base-url", s.handleUpdatePublicBaseURL)
 				r.Get("/sundayroom/destinations", s.handleListSundayRoomDestinations)
 				r.Post("/sundayroom/destinations", s.handleCreateSundayRoomDestination)
+				r.Get("/sundayroom/destinations/{id}/history", s.handleListSundayRoomHistory)
 				r.Delete("/sundayroom/destinations/{id}", s.handleDeleteSundayRoomDestination)
 				r.Post("/sundayroom/destinations/{id}/publish", s.handlePublishSundayRoomDestination)
 				r.Post("/sundayroom/destinations/{id}/publish-guide", s.handlePublishSundayRoomGuide)

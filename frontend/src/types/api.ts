@@ -47,6 +47,17 @@ export interface SundayRoomAcknowledgement {
   channel_count?: number;
 }
 
+export interface SundayRoomPublishHistory {
+  id: string;
+  revision: string;
+  idempotency_key: string;
+  status: 'accepted' | 'rejected' | 'superseded';
+  message?: string;
+  channel_count: number;
+  published_at: string;
+  created_at: string;
+}
+
 export interface SundayRoomGuideChannel {
   id: string;
   custom_name: string;

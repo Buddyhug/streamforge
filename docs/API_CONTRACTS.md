@@ -125,3 +125,4 @@ The XC server must strictly conform to legacy Xtream Codes schemas so third-part
 - `GET /live/{u}/{p}/{stream_id}.{ext}` → Validates user, resolves upstream stream URL (with user's upstream credentials), and issues `302 Found` (or proxies stream if `proxy_streams = true`).
 - `GET /movie/{u}/{p}/{vod_id}.{ext}` & `GET /series/{u}/{p}/{episode_id}.{ext}` → Routes to upstream VOD/Series URL via `302 Found` or proxy.
 - `POST /api/v1/sundayroom/destinations/{id}/publish-layout` → Builds a complete metadata-only SundayRoom manifest from a selected layout and publishes it with bounded retries; playback URLs are not persisted or transmitted.
+- `GET /api/v1/sundayroom/destinations/{id}/history?limit=20` → Returns recent immutable publish acknowledgements for the destination; `limit` must be 1–100.
