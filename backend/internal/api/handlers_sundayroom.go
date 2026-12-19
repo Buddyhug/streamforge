@@ -62,6 +62,17 @@ type publishSundayRoomGuideRequest struct {
 	Channels    []guideChannelDTO `json:"channels"`
 }
 
+type publishSundayRoomLayoutRequest struct {
+	LayoutID    string    `json:"layout_id"`
+	Hours       int       `json:"hours"`
+	PublishedAt time.Time `json:"published_at"`
+}
+
+type sundayRoomPublishResponse struct {
+	sundayroom.Acknowledgement
+	ChannelCount int `json:"channel_count"`
+}
+
 func (s *Server) handlePublishSundayRoomGuide(w http.ResponseWriter, r *http.Request) {
 	if s.sundayroomSvc == nil {
 		writeError(w, http.StatusNotImplemented, "sundayroom_unconfigured", "SundayRoom publishing is not configured")
@@ -91,6 +102,42 @@ func (s *Server) handlePublishSundayRoomGuide(w http.ResponseWriter, r *http.Req
 		return
 	}
 	writeJSON(w, http.StatusOK, ack)
+}
+
+func (s *Server) handlePublishSundayRoomLayout(w http.ResponseWriter, r *http.Request) {
+	if s.sundayroomSvc == nil {
+		writeError(w, http.StatusNotImplemented, "sundayroom_unconfigured", "SundayRoom publishing is not configured")
+		return
+	}
+	destinationID, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_destination_id", "destination id is invalid")
+		return
+	}
+	var req publishSundayRoomLayoutRequest
+	if err := decodeJSON(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_layout_publish", "request body is invalid")
+		return
+	}
+	layoutID, err := uuid.Parse(strings.TrimSpace(req.LayoutID))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_layout_id", "layout_id is invalid")
+		return
+	}
+	if req.PublishedAt.IsZero() {
+		req.PublishedAt = time.Now().UTC()
+	}
+	manifest, channelCount, err := s.buildSundayRoomLayoutManifest(r.Context(), layoutID, req.PublishedAt, req.Hours)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_layout_publish", err.Error())
+		return
+	}
+	ack, err := s.sundayroomSvc.Publish(r.Context(), destinationID, manifest, 3, time.Second)
+	if err != nil {
+		writeError(w, http.StatusBadGateway, "sundayroom_publish_failed", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, sundayRoomPublishResponse{Acknowledgement: ack, ChannelCount: channelCount})
 }
 
 func manifestFromGuide(channels []guideChannelDTO, publishedAt time.Time) (sundayroom.Manifest, error) {

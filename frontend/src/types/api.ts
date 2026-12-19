@@ -44,6 +44,7 @@ export interface SundayRoomAcknowledgement {
   status: 'accepted' | 'rejected' | 'superseded';
   message?: string;
   idempotency_key: string;
+  channel_count?: number;
 }
 
 export interface SundayRoomGuideChannel {

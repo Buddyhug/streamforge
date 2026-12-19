@@ -57,7 +57,8 @@ The admin API now supports destination lifecycle and publishing:
 - `POST /api/v1/sundayroom/destinations` creates an HTTPS destination and encrypts its credential.
 - `DELETE /api/v1/sundayroom/destinations/{id}` removes a destination.
 - `POST /api/v1/sundayroom/destinations/{id}/publish` validates and publishes a manifest with bounded retries.
+- `POST /api/v1/sundayroom/destinations/{id}/publish-layout` builds and publishes the complete selected layout server-side. The interactive guide’s 250-channel browser cap is not applied to this route; the request accepts `{ "layout_id": "...", "hours": 24 }`.
 
 The publish response is an acknowledgement containing the revision, status, message, and idempotency key. A successful acknowledgement is persisted against the destination for operator visibility.
 
-The remaining integration work is deliberately external-boundary work: map a real StreamForge layout/guide into `BuildManifest`, then run the publish flow against a SundayRoom staging endpoint.
+The layout publish route is the production integration boundary: it maps all visible active layout channels and their primary/fallback guide data into `BuildManifest`, preserves per-channel EPG offsets, and intentionally omits playback URLs so SundayRoom remains the owner of playback/session resolution. A staging endpoint acceptance run remains the external deployment check.

@@ -983,6 +983,11 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
+  publishSundayRoomLayout: (id: string, payload: { layout_id: string; hours?: number; published_at?: string }) =>
+    request<SundayRoomAcknowledgement>(`/api/v1/sundayroom/destinations/${id}/publish-layout`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
 
   // Dedicated Full-Screen Watch Portal (Live TV, VOD Movies, TV Series)
   getWatchCatalog: () => request<WatchCatalog>('/api/v1/watch/catalog'),
