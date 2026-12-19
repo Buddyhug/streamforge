@@ -38,3 +38,7 @@ Execute phases sequentially. Mark items `[x]` only after unit/integration tests 
 - [x] **5.3 AED UI Studio:** Build interactive regex tester and live XMLTV preview modal in React.
 - [x] **5.4 Layout Backup/Restore & Polish:** Add JSON layout export/import, failover backup stream support, and production multi-stage Dockerfiles.
 - [x] **Phase 5 Verification:** End-to-end test: sync a mock PPV channel name → run AED sports matcher → verify enriched `<programme>` appears in both trimmed XMLTV and XC `get_short_epg`.
+
+## Phase 6: Production Delivery Hardening
+- [x] **6.1 Release-safe frontend delivery:** Serve the HTML shell with no-cache headers, cache content-hashed assets immutably, and recover gracefully from stale lazy-loaded chunks after a deployment.
+- [x] **Phase 6 Verification:** Validate Nginx configuration and emitted cache headers, then pass frontend typecheck/build and the complete PostgreSQL/Redis-backed backend suite.
