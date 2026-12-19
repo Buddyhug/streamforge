@@ -11,6 +11,7 @@ import (
 	"github.com/go-chi/chi/v5/middleware"
 	"github.com/go-chi/cors"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/redis/go-redis/v9"
 	"github.com/streamforge/backend/internal/aed"
 	"github.com/streamforge/backend/internal/ai"
 	"github.com/streamforge/backend/internal/auth"
@@ -48,6 +49,7 @@ type Server struct {
 	sundayroomSvc     *sundayroom.Service
 	workerEng         *worker.Engine
 	xcSrv             *xc.Server
+	redisClient       *redis.Client
 	exportsDir        string
 	logosDir          string
 	tvmazeBaseURL     string
@@ -83,6 +85,11 @@ func (s *Server) SetMetadataService(m *metadata.Service) {
 // SetSundayRoomService attaches the optional SundayRoom publishing service.
 func (s *Server) SetSundayRoomService(sr *sundayroom.Service) {
 	s.sundayroomSvc = sr
+}
+
+// SetRedisClient attaches the shared Redis health client used by /readyz.
+func (s *Server) SetRedisClient(client *redis.Client) {
+	s.redisClient = client
 }
 
 // SetTVMazeBaseURL overrides the TVMaze metadata API host (used in automated tests).
@@ -169,6 +176,7 @@ func (s *Server) Router() http.Handler {
 			"time":   time.Now().UTC(),
 		})
 	})
+	r.Get("/readyz", s.handleReadiness)
 
 	r.Route("/api/v1", func(r chi.Router) {
 		// Public endpoints: auth login, OAuth2 callback, served/proxied logos, and signed stream preview proxy

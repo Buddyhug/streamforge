@@ -10,6 +10,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/redis/go-redis/v9"
 	"github.com/streamforge/backend/internal/aed"
 	"github.com/streamforge/backend/internal/ai"
 	"github.com/streamforge/backend/internal/api"
@@ -39,6 +40,13 @@ func main() {
 		slog.Error("invalid configuration", "error", err)
 		os.Exit(1)
 	}
+	redisOptions, err := redis.ParseURL(cfg.RedisURL)
+	if err != nil {
+		slog.Error("invalid Redis configuration", "error", err)
+		os.Exit(1)
+	}
+	readinessRedis := redis.NewClient(redisOptions)
+	defer readinessRedis.Close()
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -117,6 +125,7 @@ func main() {
 	apiServer.SetSubtitlesService(subtitlesSvc)
 	apiServer.SetMetadataService(metadataSvc)
 	apiServer.SetSundayRoomService(sundayroomSvc)
+	apiServer.SetRedisClient(readinessRedis)
 
 	httpSrv := &http.Server{
 		Addr:              ":" + cfg.Port,

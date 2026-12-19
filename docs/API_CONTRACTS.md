@@ -1,5 +1,10 @@
 # API Contracts
 
+## Operational probes
+
+- `GET /healthz` → Lightweight liveness check backed by PostgreSQL; returns `200` while the process and database are reachable.
+- `GET /readyz` → Dependency readiness check for PostgreSQL and Redis. Returns `200` with `{"status":"ready","dependencies":{"database":"ok","redis":"ok"}}` when both are reachable, otherwise `503` with the unavailable dependency identified.
+
 ## 1. Editor REST API (`/api/v1`)
 
 All endpoints (except `/api/v1/auth/login`) require `Authorization: Bearer <JWT>`.

@@ -22,6 +22,8 @@ A self-hosted, multi-user IPTV playlist & EPG studio and Xtream Codes API server
    python3 scripts/seed_demo.py
    ```
 
+The backend exposes `GET /healthz` for lightweight liveness checks and `GET /readyz` for dependency readiness. The readiness response verifies both PostgreSQL and Redis and returns HTTP 503 with per-dependency status when either service is unavailable.
+
 ## Production HTTPS Deployment (Caddy Automatic TLS)
 
 1. Point your DNS A/AAAA record (e.g. `iptv.yourdomain.com`) to your server.
