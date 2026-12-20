@@ -2,7 +2,6 @@ package epg
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"strings"
@@ -22,8 +21,8 @@ type CuratedCatalogIndex struct {
 
 // CuratedCountryShard describes one regional compressed XMLTV shard ({country}.xml.gz).
 type CuratedCountryShard struct {
-	Code     string                `json:"code"`     // e.g. "US", "UK", "CA"
-	Name     string                `json:"name"`     // e.g. "United States"
+	Code     string                `json:"code"`      // e.g. "US", "UK", "CA"
+	Name     string                `json:"name"`      // e.g. "United States"
 	ShardURL string                `json:"shard_url"` // relative or absolute URL to {country}.xml.gz
 	Channels []CuratedCatalogEntry `json:"channels"`
 }
@@ -45,9 +44,10 @@ type CuratedSyncStats struct {
 
 // CuratedEPGClient consumes a curated EPG catalog index.json and compressed {country}.xml.gz shards.
 type CuratedEPGClient struct {
-	BaseURL    string
-	APIKey     string
-	HTTPClient *http.Client
+	BaseURL              string
+	APIKey               string
+	HTTPClient           *http.Client
+	allowPrivateTestURLs bool
 }
 
 // NewCuratedEPGClient constructs a CuratedEPGClient.
@@ -55,11 +55,23 @@ func NewCuratedEPGClient(baseURL, apiKey string) *CuratedEPGClient {
 	return &CuratedEPGClient{
 		BaseURL:    strings.TrimRight(strings.TrimSpace(baseURL), "/"),
 		APIKey:     strings.TrimSpace(apiKey),
-		HTTPClient: &http.Client{Timeout: 3 * time.Minute},
+		HTTPClient: newCuratedHTTPClient(false),
+	}
+}
+
+// SetHTTPClientForTests overrides the guarded outbound client for deterministic
+// integration tests. Production code should always use NewCuratedEPGClient's client.
+func (c *CuratedEPGClient) SetHTTPClientForTests(client *http.Client) {
+	if client != nil {
+		c.HTTPClient = client
+		c.allowPrivateTestURLs = true
 	}
 }
 
 func (c *CuratedEPGClient) newRequest(ctx context.Context, rawURL string) (*http.Request, error) {
+	if err := validateCuratedURL(rawURL, c.allowPrivateTestURLs); err != nil {
+		return nil, err
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 	if err != nil {
 		return nil, err
@@ -86,12 +98,12 @@ func (c *CuratedEPGClient) FetchIndex(ctx context.Context) (*CuratedCatalogIndex
 	if err != nil {
 		return nil, fmt.Errorf("fetching curated index: %w", err)
 	}
-	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
+		_ = resp.Body.Close()
 		return nil, fmt.Errorf("curated index returned HTTP %d", resp.StatusCode)
 	}
 	var idx CuratedCatalogIndex
-	if err := json.NewDecoder(resp.Body).Decode(&idx); err != nil {
+	if err := decodeCuratedIndex(resp, &idx); err != nil {
 		return nil, fmt.Errorf("decoding curated index.json: %w", err)
 	}
 	return &idx, nil
@@ -101,6 +113,9 @@ func (c *CuratedEPGClient) FetchIndex(ctx context.Context) (*CuratedCatalogIndex
 func (s *Service) SyncCuratedSource(ctx context.Context, epgSourceID uuid.UUID, baseURL, apiKey string) (*CuratedSyncStats, error) {
 	started := time.Now().UTC()
 	client := NewCuratedEPGClient(baseURL, apiKey)
+	if s.curatedHTTPClient != nil {
+		client.SetHTTPClientForTests(s.curatedHTTPClient)
+	}
 
 	idx, err := client.FetchIndex(ctx)
 	if err != nil {

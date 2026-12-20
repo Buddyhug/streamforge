@@ -99,6 +99,7 @@ func TestPhase2EndToEnd(t *testing.T) {
 		t.Fatalf("inserting curated epg source: %v", err)
 	}
 	defer func() { _, _ = pool.Exec(ctx, `DELETE FROM epg_sources WHERE id = $1`, epgSourceID) }()
+	epgSvc.SetCuratedHTTPClientForTests(mockCurated.Client())
 
 	curatedStats, err := epgSvc.SyncCuratedSource(ctx, epgSourceID, mockCurated.URL, "test-key")
 	if err != nil {

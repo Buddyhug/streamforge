@@ -82,3 +82,7 @@ Execute phases sequentially. Mark items `[x]` only after unit/integration tests 
 ## Phase 16: Metadata Provider Hardening
 - [x] **16.1 Guarded metadata providers:** Route TMDB, OMDb, TVMaze, iTunes, and IMDb dataset requests through a DNS-aware HTTP client, reject local/private destinations and unsafe redirects, and bound metadata JSON and compressed dataset responses without changing streaming TSV ingestion.
 - [x] **Phase 16 Verification:** Cover private DNS answers, unsafe URLs, unsafe redirects, and oversized metadata responses; preserve the metadata integration path through explicit test-only HTTP client injection, then pass the complete backend and frontend checkpoints.
+
+## Phase 17: Curated EPG Source Hardening
+- [x] **17.1 Guarded curated EPG fetches:** Route curated catalog and shard requests through a DNS-aware HTTP client, reject local/private destinations and unsafe redirects, and bound the catalog index response while preserving streaming XMLTV shard ingestion.
+- [x] **Phase 17 Verification:** Cover private DNS answers, unsafe URLs, unsafe redirects, and oversized catalog responses; preserve the curated EPG integration path through explicit test-only HTTP client injection, then pass the complete backend and frontend checkpoints.
