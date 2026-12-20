@@ -58,3 +58,7 @@ Execute phases sequentially. Mark items `[x]` only after unit/integration tests 
 ## Phase 10: Upload Boundary Hardening
 - [x] **10.1 Scoped request limits:** Apply finite multipart request ceilings, reject oversized small uploads instead of truncating them, clean temporary multipart files, and preserve 512 MB streaming M3U/XMLTV ingestion limits.
 - [x] **Phase 10 Verification:** Cover request/file boundary behavior with structured 413 responses, validate the Nginx route-specific body limits, and pass the complete backend and frontend checkpoints.
+
+## Phase 11: Browser Origin Hardening
+- [x] **11.1 Fail-closed CORS defaults:** Replace the wildcard development default with explicit localhost origins, validate configured HTTP(S) origins, and preserve intentional wildcard opt-in only when explicitly configured.
+- [x] **Phase 11 Verification:** Cover default, configured, invalid, and preflight origin behavior, then pass the complete backend and frontend checkpoints.

@@ -156,19 +156,7 @@ func (s *Server) Router() http.Handler {
 	r.Use(securityHeaders)
 	r.Use(requestLogger)
 	r.Use(middleware.Recoverer)
-	allowedOrigins := []string{"*"}
-	if rawOrigins := strings.TrimSpace(os.Getenv("CORS_ALLOWED_ORIGINS")); rawOrigins != "" {
-		parts := strings.Split(rawOrigins, ",")
-		cleaned := make([]string, 0, len(parts))
-		for _, p := range parts {
-			if t := strings.TrimSpace(p); t != "" {
-				cleaned = append(cleaned, t)
-			}
-		}
-		if len(cleaned) > 0 {
-			allowedOrigins = cleaned
-		}
-	}
+	allowedOrigins := configuredCORSOrigins(os.Getenv("CORS_ALLOWED_ORIGINS"))
 	r.Use(cors.Handler(cors.Options{
 		AllowedOrigins:   allowedOrigins,
 		AllowedMethods:   []string{"GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"},
