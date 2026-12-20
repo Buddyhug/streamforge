@@ -66,3 +66,7 @@ Execute phases sequentially. Mark items `[x]` only after unit/integration tests 
 ## Phase 12: SundayRoom Delivery Hardening
 - [x] **12.1 Bounded destination publishing:** Give outbound SundayRoom publishes finite HTTP and acknowledgement-body limits, reject query-bearing destination URLs, and block DNS answers resolving to local, private, link-local, or unspecified addresses.
 - [x] **Phase 12 Verification:** Cover private DNS rejection, acknowledgement size limits, endpoint validation, and retry behavior; keep the roadmap phase counter bounded to each phase section; then pass the complete backend and frontend checkpoints.
+
+## Phase 13: Notification Delivery Hardening
+- [x] **13.1 Guarded webhook delivery:** Require HTTPS webhook targets, bound notification HTTP calls, disable proxy bypasses, and reject DNS answers resolving to local, private, link-local, or unspecified addresses for Discord and generic webhooks.
+- [x] **Phase 13 Verification:** Cover webhook URL validation and private DNS rejection, preserve Telegram and Discord integration coverage with a TLS test server, then pass the complete backend and frontend checkpoints.

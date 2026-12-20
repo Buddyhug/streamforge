@@ -9,6 +9,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -69,7 +70,7 @@ func NewService(pool *pgxpool.Pool, cipher *crypto.Cipher) *Service {
 	return &Service{
 		pool:           pool,
 		cipher:         cipher,
-		httpClient:     &http.Client{Timeout: 10 * time.Second},
+		httpClient:     newNotifyHTTPClient(),
 		telegramAPIURL: "https://api.telegram.org",
 	}
 }
@@ -77,6 +78,14 @@ func NewService(pool *pgxpool.Pool, cipher *crypto.Cipher) *Service {
 // SetTelegramBaseURL overrides the Telegram Bot API host (used in automated tests).
 func (s *Service) SetTelegramBaseURL(u string) {
 	s.telegramAPIURL = strings.TrimRight(u, "/")
+}
+
+// SetHTTPClientForTests overrides the guarded outbound client for deterministic
+// integration tests. Production code should always use NewService's client.
+func (s *Service) SetHTTPClientForTests(client *http.Client) {
+	if client != nil {
+		s.httpClient = client
+	}
 }
 
 // ListWebhooks returns all configured notification webhooks with secrets redacted.
@@ -121,6 +130,11 @@ func (s *Service) CreateWebhook(ctx context.Context, in CreateWebhookInput) (Web
 	if in.Provider != "discord" && in.Provider != "telegram" && in.Provider != "webhook" {
 		return WebhookDTO{}, errors.New("provider must be discord, telegram, or webhook")
 	}
+	if in.Provider != "telegram" {
+		if err := validateWebhookURL(in.WebhookURL); err != nil {
+			return WebhookDTO{}, err
+		}
+	}
 	if in.Provider == "telegram" && in.TelegramChatID == "" {
 		return WebhookDTO{}, errors.New("telegram_chat_id is required for telegram alerts")
 	}
@@ -155,8 +169,18 @@ func (s *Service) UpdateWebhook(ctx context.Context, id uuid.UUID, in UpdateWebh
 	var enc []byte
 	var updateEnc bool
 	if in.WebhookURL != nil && strings.TrimSpace(*in.WebhookURL) != "" {
+		var provider string
+		if err := s.pool.QueryRow(ctx, `SELECT provider FROM notification_webhooks WHERE id = $1`, id).Scan(&provider); err != nil {
+			return WebhookDTO{}, errors.New("webhook not found")
+		}
+		secret := strings.TrimSpace(*in.WebhookURL)
+		if provider != "telegram" {
+			if err := validateWebhookURL(secret); err != nil {
+				return WebhookDTO{}, err
+			}
+		}
 		var err error
-		enc, err = s.cipher.EncryptString(strings.TrimSpace(*in.WebhookURL))
+		enc, err = s.cipher.EncryptString(secret)
 		if err != nil {
 			return WebhookDTO{}, err
 		}
@@ -374,6 +398,9 @@ func (s *Service) deliver(ctx context.Context, provider, secret, chatID, event, 
 	if err != nil {
 		return err
 	}
+	if err := validateWebhookURL(targetURL); err != nil {
+		return err
+	}
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, targetURL, bytes.NewReader(bodyBytes))
 	if err != nil {
@@ -398,4 +425,12 @@ func (s *Service) deliver(ctx context.Context, provider, secret, chatID, event, 
 func htmlEscape(s string) string {
 	r := strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;")
 	return r.Replace(s)
+}
+
+func validateWebhookURL(raw string) error {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil {
+		return errors.New("webhook_url must be an HTTPS URL without embedded credentials")
+	}
+	return nil
 }
