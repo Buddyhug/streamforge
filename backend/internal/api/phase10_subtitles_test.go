@@ -87,6 +87,7 @@ func TestPhase10SubtitlesFinderHLSInjectionAndAITranslate(t *testing.T) {
 	}))
 	defer mockOSSrv.Close()
 	subSvc.SetProviderBaseURLs(mockOSSrv.URL, mockOSSrv.URL)
+	subSvc.SetHTTPClientForTests(mockOSSrv.Client())
 
 	srv := NewServer(pool, cipher, authSvc, nil, nil, nil, nil, layoutSvc, exportSvc, nil, nil, nil, nil, exportsDir, t.TempDir())
 	srv.SetAllowPrivateProxy(true)
@@ -160,7 +161,9 @@ func TestPhase10SubtitlesFinderHLSInjectionAndAITranslate(t *testing.T) {
 	}
 	var enSub subtitles.SubtitleDTO
 	_ = json.Unmarshal(attRes.Body.Bytes(), &enSub)
-	defer func() { _, _ = pool.Exec(context.Background(), `DELETE FROM subtitles WHERE external_media_id = '555'`) }()
+	defer func() {
+		_, _ = pool.Exec(context.Background(), `DELETE FROM subtitles WHERE external_media_id = '555'`)
+	}()
 	if enSub.CueCount != 1 {
 		t.Fatalf("expected 1 cue, got %+v", enSub)
 	}

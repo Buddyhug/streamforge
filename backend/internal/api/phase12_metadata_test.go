@@ -220,6 +220,7 @@ func TestPhase12ContentMetadataHub(t *testing.T) {
 	// 6. Verify Subtitles Studio auto-resolves IMDb ID via Metadata Hub
 	subSvc := subtitles.NewService(pool, cipher, t.TempDir(), nil)
 	subSvc.SetProviderBaseURLs(mockProviders.URL+"/opensub", mockProviders.URL+"/subdl")
+	subSvc.SetHTTPClientForTests(mockProviders.Client())
 	subSvc.SetMediaIDResolver(metaSvc)
 	subKey := "mock-opensub-key"
 	if _, err := subSvc.UpdateSettings(ctx, subtitles.UpdateSettingsInput{

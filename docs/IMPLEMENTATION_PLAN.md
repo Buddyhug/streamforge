@@ -74,3 +74,7 @@ Execute phases sequentially. Mark items `[x]` only after unit/integration tests 
 ## Phase 14: Logo Pack Import Hardening
 - [x] **14.1 Guarded remote logo-pack fetches:** Route user-supplied logo-pack source URLs through the SSRF-safe HTTP client, reject private destinations and unsafe redirects, and reject responses larger than 10 MB instead of truncating them.
 - [x] **Phase 14 Verification:** Cover private source validation and oversized remote responses, preserve the local logo-pack integration path through an explicit test-only private-network opt-in, then pass the complete backend and frontend checkpoints.
+
+## Phase 15: Subtitle Download Hardening
+- [x] **15.1 Guarded subtitle downloads:** Route subtitle provider and download requests through a DNS-aware HTTP client, reject local/private destinations and unsafe redirects, and reject oversized provider or subtitle responses instead of truncating them.
+- [x] **Phase 15 Verification:** Cover private DNS answers, unsafe URLs, and oversized responses; preserve subtitle provider integration coverage through explicit test-only HTTP client injection, then pass the complete backend and frontend checkpoints.

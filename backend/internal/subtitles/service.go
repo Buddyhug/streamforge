@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"os"
@@ -68,16 +67,16 @@ type SubtitleDTO struct {
 
 // ExternalSearchHit represents one downloadable subtitle candidate from OpenSubtitles or SubDL.
 type ExternalSearchHit struct {
-	Provider       string  `json:"provider"`
-	FileID         string  `json:"file_id"`
-	DownloadURL    string  `json:"download_url,omitempty"`
-	ReleaseName    string  `json:"release_name"`
-	Language       string  `json:"language"`
-	LanguageName   string  `json:"language_name"`
-	DownloadCount  int     `json:"download_count"`
-	Rating         float64 `json:"rating"`
-	HearingImpaired bool   `json:"hearing_impaired"`
-	FPS            float64 `json:"fps,omitempty"`
+	Provider        string  `json:"provider"`
+	FileID          string  `json:"file_id"`
+	DownloadURL     string  `json:"download_url,omitempty"`
+	ReleaseName     string  `json:"release_name"`
+	Language        string  `json:"language"`
+	LanguageName    string  `json:"language_name"`
+	DownloadCount   int     `json:"download_count"`
+	Rating          float64 `json:"rating"`
+	HearingImpaired bool    `json:"hearing_impaired"`
+	FPS             float64 `json:"fps,omitempty"`
 }
 
 // SearchRequest specifies parameters for searching external subtitle databases.
@@ -114,6 +113,7 @@ type Service struct {
 	translator           TextTranslator
 	idResolver           MediaIDResolver
 	httpClient           *http.Client
+	allowPrivateTestURLs bool
 	openSubtitlesBaseURL string
 	subdlBaseURL         string
 }
@@ -132,9 +132,18 @@ func NewService(pool *pgxpool.Pool, cipher *crypto.Cipher, exportsDir string, tr
 		cipher:               cipher,
 		subtitlesDir:         subDir,
 		translator:           translator,
-		httpClient:           &http.Client{Timeout: 20 * time.Second},
+		httpClient:           newSubtitleHTTPClient(),
 		openSubtitlesBaseURL: "https://api.opensubtitles.com/api/v1",
 		subdlBaseURL:         "https://api.subdl.com/api/v1",
+	}
+}
+
+// SetHTTPClientForTests overrides the guarded outbound client for deterministic
+// integration tests. Production code should always use NewService's client.
+func (s *Service) SetHTTPClientForTests(client *http.Client) {
+	if client != nil {
+		s.httpClient = client
+		s.allowPrivateTestURLs = true
 	}
 }
 
@@ -320,7 +329,10 @@ func (s *Service) searchOpenSubtitles(ctx context.Context, apiKey string, media 
 	}
 	defer resp.Body.Close()
 
-	body, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	body, readErr := readSubtitleAtMost(resp.Body, 4<<20)
+	if readErr != nil {
+		return nil, fmt.Errorf("opensubtitles response too large or unreadable: %w", readErr)
+	}
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("opensubtitles returned HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
 	}
@@ -409,7 +421,10 @@ func (s *Service) searchSubDL(ctx context.Context, apiKey string, media ParsedMe
 	}
 	defer resp.Body.Close()
 
-	body, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	body, readErr := readSubtitleAtMost(resp.Body, 4<<20)
+	if readErr != nil {
+		return nil, fmt.Errorf("subdl response too large or unreadable: %w", readErr)
+	}
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("subdl returned HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
 	}
@@ -476,8 +491,11 @@ func (s *Service) DownloadAndAttach(ctx context.Context, req AttachExternalReque
 		if err != nil {
 			return SubtitleDTO{}, fmt.Errorf("opensubtitles download link failed: %w", err)
 		}
-		body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		body, readErr := readSubtitleAtMost(resp.Body, 1<<20)
 		_ = resp.Body.Close()
+		if readErr != nil {
+			return SubtitleDTO{}, fmt.Errorf("opensubtitles download response too large or unreadable: %w", readErr)
+		}
 		if resp.StatusCode != http.StatusOK {
 			return SubtitleDTO{}, fmt.Errorf("opensubtitles download returned HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
 		}
@@ -495,6 +513,9 @@ func (s *Service) DownloadAndAttach(ctx context.Context, req AttachExternalReque
 	if downloadLink == "" {
 		return SubtitleDTO{}, errors.New("missing subtitle download URL")
 	}
+	if err := validateSubtitleURL(downloadLink, s.allowPrivateTestURLs); err != nil {
+		return SubtitleDTO{}, errors.New("subtitle download URL is not allowed")
+	}
 
 	fileReq, err := http.NewRequestWithContext(ctx, http.MethodGet, downloadLink, nil)
 	if err != nil {
@@ -505,9 +526,15 @@ func (s *Service) DownloadAndAttach(ctx context.Context, req AttachExternalReque
 	if err != nil {
 		return SubtitleDTO{}, fmt.Errorf("downloading subtitle file: %w", err)
 	}
-	rawBytes, err := io.ReadAll(io.LimitReader(fileResp.Body, 5<<20))
+	rawBytes, err := readSubtitleAtMost(fileResp.Body, 5<<20)
 	_ = fileResp.Body.Close()
-	if err != nil || fileResp.StatusCode != http.StatusOK {
+	if err != nil {
+		if errors.Is(err, errSubtitlePayloadTooLarge) {
+			return SubtitleDTO{}, errors.New("subtitle file exceeds the 5 MB limit")
+		}
+		return SubtitleDTO{}, errors.New("subtitle file could not be read")
+	}
+	if fileResp.StatusCode != http.StatusOK {
 		return SubtitleDTO{}, fmt.Errorf("subtitle file fetch failed (HTTP %d)", fileResp.StatusCode)
 	}
 
