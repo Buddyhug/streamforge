@@ -94,3 +94,8 @@ Execute phases sequentially. Mark items `[x]` only after unit/integration tests 
 ## Phase 19: Cloud Sync Provider Hardening
 - [x] **19.1 Guarded cloud sync calls:** Route Dropbox and Google Drive token, upload, sharing, and permission requests through a DNS-aware HTTP client, reject local/private destinations and unsafe redirects, and bound JSON responses instead of decoding unbounded provider bodies.
 - [x] **Phase 19 Verification:** Cover private DNS answers, unsafe URLs, unsafe redirects, oversized responses, and both cloud integration fixtures through explicit test-only HTTP client injection, then pass the complete backend and frontend checkpoints.
+
+## Phase 20: Curated Catalog Threads
+- [x] **20.1 Source-backed movie/show threads:** Add persisted catalog threads with precreated Trakt discovery categories and a guarded ChillLink-compatible JSON feed adapter. Keep curated items separate from raw IPTV/XC provider data, encrypt feed URLs and Trakt credentials, and atomically replace items only after a successful sync.
+- [x] **20.2 Catalog thread studio:** Add admin API/UI for credentials, custom threads, sync status, cached item previews, and safe deletion of non-system threads.
+- [x] **Phase 20 Verification:** Cover Trakt and ChillLink payload normalization, source URL/credential protection, response limits, sync failure retention, and full backend/frontend verification.

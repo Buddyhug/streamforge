@@ -13,6 +13,10 @@ import type {
   BulkEditResult,
   ChannelPreviewResponse,
   CloudSyncTarget,
+  CatalogSettings,
+  CatalogSyncResult,
+  CatalogThread,
+  CatalogThreadItem,
   CustomLogoPack,
   DashboardResponse,
   EPGChannel,
@@ -953,6 +957,33 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ media_type: mediaType, limit }),
     }),
+  getCatalogSettings: () => request<CatalogSettings>('/api/v1/metadata/catalog/settings'),
+  updateCatalogSettings: (payload: { trakt_client_id?: string; trakt_access_token?: string }) =>
+    request<CatalogSettings>('/api/v1/metadata/catalog/settings', {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+  listCatalogThreads: () => request<{ threads: CatalogThread[] }>('/api/v1/metadata/catalog/threads'),
+  createCatalogThread: (payload: {
+    name: string;
+    description?: string;
+    media_type: 'movie' | 'series' | 'mixed';
+    source_provider: 'trakt' | 'chilllink';
+    source_ref: string;
+    max_items?: number;
+  }) =>
+    request<CatalogThread>('/api/v1/metadata/catalog/threads', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  deleteCatalogThread: (id: string) =>
+    request<{ deleted: boolean }>(`/api/v1/metadata/catalog/threads/${id}`, { method: 'DELETE' }),
+  syncCatalogThread: (id: string) =>
+    request<CatalogSyncResult>(`/api/v1/metadata/catalog/threads/${id}/sync`, { method: 'POST' }),
+  listCatalogThreadItems: (id: string, limit = 12) =>
+    request<{ items: CatalogThreadItem[] }>(
+      `/api/v1/metadata/catalog/threads/${id}/items?limit=${encodeURIComponent(String(limit))}`,
+    ),
 
   // US Regions & State-Based Local TV Programming
   listRegions: () => request<{ regions: RegionOption[] }>('/api/v1/regions'),

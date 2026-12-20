@@ -349,6 +349,13 @@ func (s *Server) Router() http.Handler {
 				r.Get("/metadata/library", s.handleListMetadataLibrary)
 				r.Delete("/metadata/library/{id}", s.handleDeleteMetadataItem)
 				r.Post("/metadata/enrich-vod/{sourceId}", s.handleEnrichSourceVODMetadata)
+				r.Get("/metadata/catalog/settings", s.handleGetCatalogSettings)
+				r.Put("/metadata/catalog/settings", s.handleUpdateCatalogSettings)
+				r.Get("/metadata/catalog/threads", s.handleListCatalogThreads)
+				r.Post("/metadata/catalog/threads", s.handleCreateCatalogThread)
+				r.Delete("/metadata/catalog/threads/{id}", s.handleDeleteCatalogThread)
+				r.Post("/metadata/catalog/threads/{id}/sync", s.handleSyncCatalogThread)
+				r.Get("/metadata/catalog/threads/{id}/items", s.handleListCatalogThreadItems)
 
 				// Multi-User Management
 				r.Get("/users", s.handleListUsers)

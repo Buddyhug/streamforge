@@ -250,3 +250,128 @@ func (s *Server) handleEnrichSourceVODMetadata(w http.ResponseWriter, r *http.Re
 		"sample":         sample,
 	})
 }
+
+func (s *Server) handleGetCatalogSettings(w http.ResponseWriter, r *http.Request) {
+	if s.metadataSvc == nil {
+		writeError(w, http.StatusServiceUnavailable, "not_configured", "metadata service unavailable")
+		return
+	}
+	settings, err := s.metadataSvc.GetCatalogSettings(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "db_error", "failed to load catalog settings")
+		return
+	}
+	writeJSON(w, http.StatusOK, settings)
+}
+
+func (s *Server) handleUpdateCatalogSettings(w http.ResponseWriter, r *http.Request) {
+	if s.metadataSvc == nil {
+		writeError(w, http.StatusServiceUnavailable, "not_configured", "metadata service unavailable")
+		return
+	}
+	var req metadata.UpdateCatalogSettingsInput
+	if err := decodeJSON(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, "bad_request", "invalid JSON payload")
+		return
+	}
+	settings, err := s.metadataSvc.UpdateCatalogSettings(r.Context(), req)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "validation_error", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, settings)
+}
+
+func (s *Server) handleListCatalogThreads(w http.ResponseWriter, r *http.Request) {
+	if s.metadataSvc == nil {
+		writeJSON(w, http.StatusOK, map[string]any{"threads": []any{}})
+		return
+	}
+	threads, err := s.metadataSvc.ListCatalogThreads(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "db_error", "failed to load catalog threads")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"threads": threads})
+}
+
+func (s *Server) handleCreateCatalogThread(w http.ResponseWriter, r *http.Request) {
+	if s.metadataSvc == nil {
+		writeError(w, http.StatusServiceUnavailable, "not_configured", "metadata service unavailable")
+		return
+	}
+	var req metadata.CreateCatalogThreadInput
+	if err := decodeJSON(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, "bad_request", "invalid JSON payload")
+		return
+	}
+	thread, err := s.metadataSvc.CreateCatalogThread(r.Context(), req)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "validation_error", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusCreated, thread)
+}
+
+func (s *Server) handleDeleteCatalogThread(w http.ResponseWriter, r *http.Request) {
+	if s.metadataSvc == nil {
+		writeError(w, http.StatusServiceUnavailable, "not_configured", "metadata service unavailable")
+		return
+	}
+	threadID, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_id", "invalid catalog thread id")
+		return
+	}
+	if err := s.metadataSvc.DeleteCatalogThread(r.Context(), threadID); err != nil {
+		if strings.Contains(err.Error(), "cannot be deleted") {
+			writeError(w, http.StatusConflict, "system_thread", err.Error())
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "db_error", "failed to delete catalog thread")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"deleted": true})
+}
+
+func (s *Server) handleSyncCatalogThread(w http.ResponseWriter, r *http.Request) {
+	if s.metadataSvc == nil {
+		writeError(w, http.StatusServiceUnavailable, "not_configured", "metadata service unavailable")
+		return
+	}
+	threadID, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_id", "invalid catalog thread id")
+		return
+	}
+	result, err := s.metadataSvc.SyncCatalogThread(r.Context(), threadID)
+	if err != nil {
+		writeError(w, http.StatusBadGateway, "sync_failed", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, result)
+}
+
+func (s *Server) handleListCatalogThreadItems(w http.ResponseWriter, r *http.Request) {
+	if s.metadataSvc == nil {
+		writeJSON(w, http.StatusOK, map[string]any{"items": []any{}})
+		return
+	}
+	threadID, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_id", "invalid catalog thread id")
+		return
+	}
+	limit := 50
+	if raw := strings.TrimSpace(r.URL.Query().Get("limit")); raw != "" {
+		if parsed, parseErr := strconv.Atoi(raw); parseErr == nil {
+			limit = parsed
+		}
+	}
+	items, err := s.metadataSvc.ListCatalogThreadItems(r.Context(), threadID, limit)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "db_error", "failed to load catalog thread items")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": items})
+}

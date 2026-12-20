@@ -108,6 +108,7 @@ type Service struct {
 	tvmazeBaseURL        string
 	itunesBaseURL        string
 	imdbRatingsDataURL   string
+	traktBaseURL         string
 }
 
 // NewService constructs a Metadata Enrichment Service.
@@ -121,6 +122,7 @@ func NewService(pool *pgxpool.Pool, cipher *crypto.Cipher) *Service {
 		tvmazeBaseURL:      defaultTVMazeBaseURL,
 		itunesBaseURL:      defaultITunesBaseURL,
 		imdbRatingsDataURL: defaultIMDbRatingsDataURL,
+		traktBaseURL:       defaultTraktBaseURL,
 	}
 }
 
