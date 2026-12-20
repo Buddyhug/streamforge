@@ -31,10 +31,11 @@ type SportsDataProvider interface {
 
 // TheSportsDBProvider fetches daily sports schedules from TheSportsDB with 6-hour Redis caching.
 type TheSportsDBProvider struct {
-	APIKey      string
-	BaseURL     string
-	HTTPClient  *http.Client
-	RedisClient *redis.Client
+	APIKey               string
+	BaseURL              string
+	HTTPClient           *http.Client
+	RedisClient          *redis.Client
+	allowPrivateTestURLs bool
 }
 
 // NewTheSportsDBProvider creates a TheSportsDB sports schedule client.
@@ -49,8 +50,17 @@ func NewTheSportsDBProvider(apiKey, redisURL string) *TheSportsDBProvider {
 	return &TheSportsDBProvider{
 		APIKey:      apiKey,
 		BaseURL:     "https://www.thesportsdb.com",
-		HTTPClient:  &http.Client{Timeout: 15 * time.Second},
+		HTTPClient:  newSportsHTTPClient(false),
 		RedisClient: rdb,
+	}
+}
+
+// SetHTTPClientForTests overrides the guarded outbound client for deterministic
+// integration tests. Production code should always use NewTheSportsDBProvider's client.
+func (p *TheSportsDBProvider) SetHTTPClientForTests(client *http.Client) {
+	if client != nil {
+		p.HTTPClient = client
+		p.allowPrivateTestURLs = true
 	}
 }
 
@@ -86,6 +96,9 @@ func (p *TheSportsDBProvider) FetchEvents(ctx context.Context, leagueID string, 
 		url.PathEscape(p.APIKey),
 		q.Encode(),
 	)
+	if err := validateSportsURL(endpoint, p.allowPrivateTestURLs); err != nil {
+		return nil, err
+	}
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
@@ -97,9 +110,8 @@ func (p *TheSportsDBProvider) FetchEvents(ctx context.Context, leagueID string, 
 	if err != nil {
 		return nil, fmt.Errorf("fetching sports schedule: %w", err)
 	}
-	defer resp.Body.Close()
-
 	if resp.StatusCode != http.StatusOK {
+		_ = resp.Body.Close()
 		return nil, fmt.Errorf("sports schedule API returned HTTP %d", resp.StatusCode)
 	}
 
@@ -116,7 +128,7 @@ func (p *TheSportsDBProvider) FetchEvents(ctx context.Context, leagueID string, 
 			StrDescription string `json:"strDescriptionEN"`
 		} `json:"events"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&raw); err != nil {
+	if err := decodeSportsJSON(resp, &raw); err != nil {
 		return nil, fmt.Errorf("decoding sports schedule: %w", err)
 	}
 

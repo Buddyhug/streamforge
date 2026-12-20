@@ -86,3 +86,7 @@ Execute phases sequentially. Mark items `[x]` only after unit/integration tests 
 ## Phase 17: Curated EPG Source Hardening
 - [x] **17.1 Guarded curated EPG fetches:** Route curated catalog and shard requests through a DNS-aware HTTP client, reject local/private destinations and unsafe redirects, and bound the catalog index response while preserving streaming XMLTV shard ingestion.
 - [x] **Phase 17 Verification:** Cover private DNS answers, unsafe URLs, unsafe redirects, and oversized catalog responses; preserve the curated EPG integration path through explicit test-only HTTP client injection, then pass the complete backend and frontend checkpoints.
+
+## Phase 18: AED Sports Provider Hardening
+- [x] **18.1 Guarded sports schedule fetches:** Route TheSportsDB schedule requests through a DNS-aware HTTP client, reject local/private destinations and unsafe redirects, and bound the schedule JSON response without changing AED matching behavior.
+- [x] **Phase 18 Verification:** Cover private DNS answers, unsafe URLs, unsafe redirects, oversized responses, and an injected local sports fixture, then pass the complete backend and frontend checkpoints.
