@@ -41,6 +41,7 @@ func TestPhase8LogoPacksAutoFailoverAndStudioBackups(t *testing.T) {
 	exportSvc := export.NewService(pool, cipher)
 
 	srv := NewServer(pool, cipher, authSvc, nil, nil, nil, nil, layoutSvc, exportSvc, nil, nil, nil, nil, t.TempDir(), t.TempDir())
+	srv.SetAllowPrivateProxy(true)
 	router := srv.Router()
 
 	uname := "phase8_u_" + uuid.New().String()[:8]

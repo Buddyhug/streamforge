@@ -70,3 +70,7 @@ Execute phases sequentially. Mark items `[x]` only after unit/integration tests 
 ## Phase 13: Notification Delivery Hardening
 - [x] **13.1 Guarded webhook delivery:** Require HTTPS webhook targets, bound notification HTTP calls, disable proxy bypasses, and reject DNS answers resolving to local, private, link-local, or unspecified addresses for Discord and generic webhooks.
 - [x] **Phase 13 Verification:** Cover webhook URL validation and private DNS rejection, preserve Telegram and Discord integration coverage with a TLS test server, then pass the complete backend and frontend checkpoints.
+
+## Phase 14: Logo Pack Import Hardening
+- [x] **14.1 Guarded remote logo-pack fetches:** Route user-supplied logo-pack source URLs through the SSRF-safe HTTP client, reject private destinations and unsafe redirects, and reject responses larger than 10 MB instead of truncating them.
+- [x] **Phase 14 Verification:** Cover private source validation and oversized remote responses, preserve the local logo-pack integration path through an explicit test-only private-network opt-in, then pass the complete backend and frontend checkpoints.

@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"path"
@@ -113,12 +112,18 @@ func (s *Server) handleImportLogoPack(w http.ResponseWriter, r *http.Request) {
 
 	entries := req.Entries
 	if len(entries) == 0 && req.SourceURL != "" {
-		parsed, err := url.Parse(req.SourceURL)
-		if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") {
+		if _, err := validateExternalURL(req.SourceURL, s.allowPrivateProxy); err != nil {
+			if err == errBlockedPrivateHost {
+				writeError(w, http.StatusForbidden, "forbidden_host", "private network hosts are not allowed")
+				return
+			}
 			writeError(w, http.StatusBadRequest, "validation_error", "source_url must be a valid http(s) URL")
 			return
 		}
-		client := &http.Client{Timeout: 20 * time.Second}
+		client := s.logoProxyClient
+		if client == nil {
+			client = newSSRFSafeHTTPClient(20*time.Second, s.allowPrivateProxy)
+		}
 		httpReq, err := http.NewRequestWithContext(r.Context(), http.MethodGet, req.SourceURL, nil)
 		if err != nil {
 			writeError(w, http.StatusBadRequest, "bad_url", "invalid source_url")
@@ -135,8 +140,12 @@ func (s *Server) handleImportLogoPack(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusBadGateway, "fetch_failed", fmt.Sprintf("logo pack URL returned HTTP %d", resp.StatusCode))
 			return
 		}
-		rawBytes, err := io.ReadAll(io.LimitReader(resp.Body, 10<<20))
+		rawBytes, err := readAtMost(resp.Body, 10<<20)
 		if err != nil {
+			if isPayloadTooLarge(err) {
+				writeError(w, http.StatusBadGateway, "response_too_large", "logo pack response exceeded the 10 MB limit")
+				return
+			}
 			writeError(w, http.StatusBadGateway, "read_failed", "failed to read logo pack body")
 			return
 		}
