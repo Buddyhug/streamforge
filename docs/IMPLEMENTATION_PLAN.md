@@ -62,3 +62,7 @@ Execute phases sequentially. Mark items `[x]` only after unit/integration tests 
 ## Phase 11: Browser Origin Hardening
 - [x] **11.1 Fail-closed CORS defaults:** Replace the wildcard development default with explicit localhost origins, validate configured HTTP(S) origins, and preserve intentional wildcard opt-in only when explicitly configured.
 - [x] **Phase 11 Verification:** Cover default, configured, invalid, and preflight origin behavior, then pass the complete backend and frontend checkpoints.
+
+## Phase 12: SundayRoom Delivery Hardening
+- [x] **12.1 Bounded destination publishing:** Give outbound SundayRoom publishes finite HTTP and acknowledgement-body limits, reject query-bearing destination URLs, and block DNS answers resolving to local, private, link-local, or unspecified addresses.
+- [x] **Phase 12 Verification:** Cover private DNS rejection, acknowledgement size limits, endpoint validation, and retry behavior; keep the roadmap phase counter bounded to each phase section; then pass the complete backend and frontend checkpoints.

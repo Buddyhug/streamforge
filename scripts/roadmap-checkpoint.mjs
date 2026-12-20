@@ -10,9 +10,12 @@ const items = [...roadmap.matchAll(/^- \[([ xX])\] \*\*(?:Phase \d+ )?([^:*]+?)(
 const completed = items.filter(([, state]) => state.toLowerCase() === 'x').length;
 const total = items.length;
 const current = items.find(([, state]) => state.toLowerCase() !== 'x');
-const phaseLines = [...roadmap.matchAll(/^## (Phase \d+:[^\n]+)/gm)].map((match) => match[1]);
-const completedPhases = phaseLines.filter((phase) => {
-  const section = roadmap.slice(roadmap.indexOf(`## ${phase}`), roadmap.indexOf(`## ${phase}`) + 4000);
+const phaseMatches = [...roadmap.matchAll(/^## (Phase \d+:[^\n]+)/gm)];
+const phaseLines = phaseMatches.map((match) => match[1]);
+const completedPhases = phaseMatches.filter((match, index) => {
+  const sectionStart = match.index + match[0].length;
+  const sectionEnd = phaseMatches[index + 1]?.index ?? roadmap.length;
+  const section = roadmap.slice(sectionStart, sectionEnd);
   return !/^- \[ \]/m.test(section);
 }).length;
 const phaseNumbers = phaseLines.map((phase) => Number(phase.match(/^Phase (\d+)/)?.[1] ?? 0));

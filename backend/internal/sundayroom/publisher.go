@@ -5,10 +5,13 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"strings"
 	"time"
 )
+
+const maxAcknowledgementBodyBytes = 1 << 20
 
 type Publisher struct {
 	Client  *http.Client
@@ -28,7 +31,7 @@ func (p Publisher) Publish(ctx context.Context, manifest Manifest, credential st
 	}
 	client := p.Client
 	if client == nil {
-		client = http.DefaultClient
+		client = newPublisherHTTPClient()
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(p.BaseURL, "/")+"/manifest", bytes.NewReader(body))
 	if err != nil {
@@ -48,8 +51,15 @@ func (p Publisher) Publish(ctx context.Context, manifest Manifest, credential st
 	if res.StatusCode < http.StatusOK || res.StatusCode >= http.StatusMultipleChoices {
 		return Acknowledgement{}, fmt.Errorf("publish manifest: destination returned %s", res.Status)
 	}
+	ackBody, err := io.ReadAll(io.LimitReader(res.Body, maxAcknowledgementBodyBytes+1))
+	if err != nil {
+		return Acknowledgement{}, fmt.Errorf("read acknowledgement: %w", err)
+	}
+	if len(ackBody) > maxAcknowledgementBodyBytes {
+		return Acknowledgement{}, fmt.Errorf("acknowledgement exceeds %d-byte limit", maxAcknowledgementBodyBytes)
+	}
 	var ack Acknowledgement
-	if err := json.NewDecoder(res.Body).Decode(&ack); err != nil {
+	if err := json.Unmarshal(ackBody, &ack); err != nil {
 		return Acknowledgement{}, fmt.Errorf("decode acknowledgement: %w", err)
 	}
 	if ack.Revision != manifest.Revision || ack.Idempotency != manifest.Idempotency {
