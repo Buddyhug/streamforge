@@ -50,3 +50,7 @@ Execute phases sequentially. Mark items `[x]` only after unit/integration tests 
 ## Phase 8: Safe Runtime Observability
 - [x] **8.1 Structured access visibility:** Log request method, route pattern, status, response size, duration, and request ID without recording raw paths, query strings, stream URLs, or provider credentials.
 - [x] **Phase 8 Verification:** Add regression coverage proving route parameters and query secrets stay out of access logs, then pass the complete backend and frontend checkpoints.
+
+## Phase 9: Trusted Proxy Identity
+- [x] **9.1 Forwarded-header hardening:** Accept `X-Forwarded-For` and `X-Real-IP` only from configured trusted proxy networks for editor and XC authentication rate limiting.
+- [x] **Phase 9 Verification:** Cover spoofed, trusted, chained, and invalid proxy headers, validate configuration loading, and pass the complete backend and frontend checkpoints.

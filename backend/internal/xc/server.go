@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -19,6 +18,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/redis/go-redis/v9"
+	"github.com/streamforge/backend/internal/clientip"
 	"github.com/streamforge/backend/internal/crypto"
 	"github.com/streamforge/backend/internal/export"
 	"github.com/streamforge/backend/internal/metadata"
@@ -37,10 +37,11 @@ type Server struct {
 	publicBaseURL string
 	httpClient    *http.Client
 
-	connMu       sync.Mutex
-	activeConns  map[uuid.UUID]int
-	authFailMu   sync.Mutex
-	authFailures map[string][]time.Time
+	connMu           sync.Mutex
+	activeConns      map[uuid.UUID]int
+	authFailMu       sync.Mutex
+	authFailures     map[string][]time.Time
+	clientIPResolver *clientip.Resolver
 }
 
 // SetMetadataService attaches the optional TMDB/IMDb/OMDb metadata enrichment service for VOD & Series.
@@ -61,20 +62,29 @@ func NewServer(
 		rdb = redis.NewClient(opt)
 	}
 	return &Server{
-		pool:          pool,
-		redisClient:   rdb,
-		cipher:        cipher,
-		exportSvc:     exportSvc,
-		multiplexer:   NewStreamMultiplexer(),
-		publicBaseURL: strings.TrimRight(publicBaseURL, "/"),
-		httpClient:    &http.Client{Timeout: 30 * time.Second},
-		activeConns:   make(map[uuid.UUID]int),
-		authFailures:  make(map[string][]time.Time),
+		pool:             pool,
+		redisClient:      rdb,
+		cipher:           cipher,
+		exportSvc:        exportSvc,
+		multiplexer:      NewStreamMultiplexer(),
+		publicBaseURL:    strings.TrimRight(publicBaseURL, "/"),
+		httpClient:       &http.Client{Timeout: 30 * time.Second},
+		activeConns:      make(map[uuid.UUID]int),
+		authFailures:     make(map[string][]time.Time),
+		clientIPResolver: clientip.NewDefaultResolver(),
+	}
+}
+
+// SetClientIPResolver configures which reverse proxies may provide forwarding
+// headers used for XC authentication rate limiting.
+func (s *Server) SetClientIPResolver(resolver *clientip.Resolver) {
+	if resolver != nil {
+		s.clientIPResolver = resolver
 	}
 }
 
 func (s *Server) checkXCRateLimit(r *http.Request) bool {
-	ip := xcClientIP(r)
+	ip := s.clientIP(r)
 	s.authFailMu.Lock()
 	defer s.authFailMu.Unlock()
 	cutoff := time.Now().Add(-5 * time.Minute)
@@ -94,7 +104,7 @@ func (s *Server) checkXCRateLimit(r *http.Request) bool {
 }
 
 func (s *Server) recordXCAuthFailure(r *http.Request) {
-	ip := xcClientIP(r)
+	ip := s.clientIP(r)
 	s.authFailMu.Lock()
 	defer s.authFailMu.Unlock()
 	cutoff := time.Now().Add(-5 * time.Minute)
@@ -108,16 +118,11 @@ func (s *Server) recordXCAuthFailure(r *http.Request) {
 	s.authFailures[ip] = append(kept, time.Now())
 }
 
-func xcClientIP(r *http.Request) string {
-	if xff := strings.TrimSpace(r.Header.Get("X-Forwarded-For")); xff != "" {
-		if ip := strings.TrimSpace(strings.Split(xff, ",")[0]); ip != "" {
-			return ip
-		}
+func (s *Server) clientIP(r *http.Request) string {
+	if s.clientIPResolver == nil {
+		s.clientIPResolver = clientip.NewDefaultResolver()
 	}
-	if host, _, err := net.SplitHostPort(strings.TrimSpace(r.RemoteAddr)); err == nil && host != "" {
-		return host
-	}
-	return r.RemoteAddr
+	return s.clientIPResolver.ClientIP(r)
 }
 
 // Close releases optional Redis client connections and stops active shared tuners.

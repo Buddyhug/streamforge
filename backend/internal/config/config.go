@@ -38,6 +38,9 @@ type Config struct {
 	AIModel    string
 	AIBaseURL  string
 	AIAPIKey   string
+
+	// Trusted reverse-proxy networks allowed to provide X-Forwarded-For/X-Real-IP.
+	TrustedProxyCIDRs []string
 }
 
 // Load reads and validates configuration from environment variables.
@@ -65,6 +68,7 @@ func Load() (*Config, error) {
 		AIModel:             getEnv("AI_MODEL", "gemini-2.5-flash"),
 		AIBaseURL:           strings.TrimSpace(os.Getenv("AI_BASE_URL")),
 		AIAPIKey:            firstNonEmptyEnv("AI_API_KEY", "GEMINI_API_KEY", "OPENAI_API_KEY"),
+		TrustedProxyCIDRs:   getCSVEnv("TRUSTED_PROXY_CIDRS", []string{"127.0.0.1/32", "::1/128", "172.16.0.0/12"}),
 	}
 
 	if cfg.DatabaseURL == "" {
@@ -110,4 +114,22 @@ func firstNonEmptyEnv(keys ...string) string {
 		}
 	}
 	return ""
+}
+
+func getCSVEnv(key string, fallback []string) []string {
+	raw := strings.TrimSpace(os.Getenv(key))
+	if raw == "" {
+		return append([]string(nil), fallback...)
+	}
+	parts := strings.Split(raw, ",")
+	values := make([]string, 0, len(parts))
+	for _, part := range parts {
+		if value := strings.TrimSpace(part); value != "" {
+			values = append(values, value)
+		}
+	}
+	if len(values) == 0 {
+		return append([]string(nil), fallback...)
+	}
+	return values
 }

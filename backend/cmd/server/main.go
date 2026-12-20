@@ -15,6 +15,7 @@ import (
 	"github.com/streamforge/backend/internal/ai"
 	"github.com/streamforge/backend/internal/api"
 	"github.com/streamforge/backend/internal/auth"
+	"github.com/streamforge/backend/internal/clientip"
 	"github.com/streamforge/backend/internal/cloud"
 	"github.com/streamforge/backend/internal/config"
 	"github.com/streamforge/backend/internal/crypto"
@@ -38,6 +39,11 @@ func main() {
 	cfg, err := config.Load()
 	if err != nil {
 		slog.Error("invalid configuration", "error", err)
+		os.Exit(1)
+	}
+	trustedProxyResolver, err := clientip.NewResolver(cfg.TrustedProxyCIDRs)
+	if err != nil {
+		slog.Error("invalid trusted proxy configuration", "error", err)
 		os.Exit(1)
 	}
 	redisOptions, err := redis.ParseURL(cfg.RedisURL)
@@ -94,6 +100,7 @@ func main() {
 	sundayroomSvc := sundayroom.NewService(pool, cipher)
 
 	xcSrv := xc.NewServer(pool, cfg.RedisURL, cipher, exportSvc, cfg.PublicBaseURL)
+	xcSrv.SetClientIPResolver(trustedProxyResolver)
 	xcSrv.SetMetadataService(metadataSvc)
 	// Apply saved runtime PUBLIC_BASE_URL override from TV Setup Helper if configured
 	var savedPublicURL string
@@ -126,6 +133,7 @@ func main() {
 	apiServer.SetMetadataService(metadataSvc)
 	apiServer.SetSundayRoomService(sundayroomSvc)
 	apiServer.SetRedisClient(readinessRedis)
+	apiServer.SetClientIPResolver(trustedProxyResolver)
 
 	httpSrv := &http.Server{
 		Addr:              ":" + cfg.Port,

@@ -15,6 +15,7 @@ import (
 	"github.com/streamforge/backend/internal/aed"
 	"github.com/streamforge/backend/internal/ai"
 	"github.com/streamforge/backend/internal/auth"
+	"github.com/streamforge/backend/internal/clientip"
 	"github.com/streamforge/backend/internal/cloud"
 	"github.com/streamforge/backend/internal/crypto"
 	"github.com/streamforge/backend/internal/epg"
@@ -58,6 +59,7 @@ type Server struct {
 	streamProxyClient *http.Client
 	loginLimiter      *slidingRateLimiter
 	oauthNonces       *nonceStore
+	clientIPResolver  *clientip.Resolver
 }
 
 // SetAllowPrivateProxy permits proxying to loopback/private hosts (used only in local automated tests).
@@ -135,6 +137,15 @@ func NewServer(
 		streamProxyClient: newSSRFSafeHTTPClient(0, false),
 		loginLimiter:      newSlidingRateLimiter(15, 5*time.Minute),
 		oauthNonces:       newNonceStore(),
+		clientIPResolver:  clientip.NewDefaultResolver(),
+	}
+}
+
+// SetClientIPResolver configures which reverse proxies may provide forwarding
+// headers used for login rate limiting.
+func (s *Server) SetClientIPResolver(resolver *clientip.Resolver) {
+	if resolver != nil {
+		s.clientIPResolver = resolver
 	}
 }
 
@@ -142,7 +153,6 @@ func NewServer(
 func (s *Server) Router() http.Handler {
 	r := chi.NewRouter()
 	r.Use(middleware.RequestID)
-	r.Use(middleware.RealIP)
 	r.Use(securityHeaders)
 	r.Use(requestLogger)
 	r.Use(middleware.Recoverer)
@@ -374,7 +384,7 @@ func (s *Server) Router() http.Handler {
 }
 
 func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
-	clientIP := clientIPFromRequest(r)
+	clientIP := clientIPFromRequest(r, s.clientIPResolver)
 	if s.loginLimiter != nil && !s.loginLimiter.Allow(clientIP) {
 		w.Header().Set("Retry-After", "300")
 		writeError(w, http.StatusTooManyRequests, "rate_limited", "too many failed login attempts; please wait 5 minutes")
