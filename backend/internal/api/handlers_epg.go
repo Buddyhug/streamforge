@@ -116,7 +116,13 @@ func (s *Server) handleCreateEPGSource(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleUploadEPGSource(w http.ResponseWriter, r *http.Request) {
+	limitRequestBody(w, r, maxEPGRequestBytes)
+	defer cleanupMultipartForm(r)
 	if err := r.ParseMultipartForm(64 << 20); err != nil {
+		if isPayloadTooLarge(err) {
+			writePayloadTooLarge(w, "XMLTV upload request must be 512 MB or smaller")
+			return
+		}
 		writeError(w, http.StatusBadRequest, "bad_request", "expected multipart form with file")
 		return
 	}

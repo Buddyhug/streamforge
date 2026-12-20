@@ -54,3 +54,7 @@ Execute phases sequentially. Mark items `[x]` only after unit/integration tests 
 ## Phase 9: Trusted Proxy Identity
 - [x] **9.1 Forwarded-header hardening:** Accept `X-Forwarded-For` and `X-Real-IP` only from configured trusted proxy networks for editor and XC authentication rate limiting.
 - [x] **Phase 9 Verification:** Cover spoofed, trusted, chained, and invalid proxy headers, validate configuration loading, and pass the complete backend and frontend checkpoints.
+
+## Phase 10: Upload Boundary Hardening
+- [x] **10.1 Scoped request limits:** Apply finite multipart request ceilings, reject oversized small uploads instead of truncating them, clean temporary multipart files, and preserve 512 MB streaming M3U/XMLTV ingestion limits.
+- [x] **Phase 10 Verification:** Cover request/file boundary behavior with structured 413 responses, validate the Nginx route-specific body limits, and pass the complete backend and frontend checkpoints.
