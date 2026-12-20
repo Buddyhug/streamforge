@@ -90,3 +90,7 @@ Execute phases sequentially. Mark items `[x]` only after unit/integration tests 
 ## Phase 18: AED Sports Provider Hardening
 - [x] **18.1 Guarded sports schedule fetches:** Route TheSportsDB schedule requests through a DNS-aware HTTP client, reject local/private destinations and unsafe redirects, and bound the schedule JSON response without changing AED matching behavior.
 - [x] **Phase 18 Verification:** Cover private DNS answers, unsafe URLs, unsafe redirects, oversized responses, and an injected local sports fixture, then pass the complete backend and frontend checkpoints.
+
+## Phase 19: Cloud Sync Provider Hardening
+- [x] **19.1 Guarded cloud sync calls:** Route Dropbox and Google Drive token, upload, sharing, and permission requests through a DNS-aware HTTP client, reject local/private destinations and unsafe redirects, and bound JSON responses instead of decoding unbounded provider bodies.
+- [x] **Phase 19 Verification:** Cover private DNS answers, unsafe URLs, unsafe redirects, oversized responses, and both cloud integration fixtures through explicit test-only HTTP client injection, then pass the complete backend and frontend checkpoints.

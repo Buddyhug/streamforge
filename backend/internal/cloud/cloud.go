@@ -82,11 +82,12 @@ type PushStats struct {
 
 // Service manages OAuth2 flows, encrypted token refresh, and Dropbox/Google Drive uploads.
 type Service struct {
-	pool       *pgxpool.Pool
-	cipher     *crypto.Cipher
-	exportSvc  *export.Service
-	cfg        *config.Config
-	httpClient *http.Client
+	pool                 *pgxpool.Pool
+	cipher               *crypto.Cipher
+	exportSvc            *export.Service
+	cfg                  *config.Config
+	httpClient           *http.Client
+	allowPrivateTestURLs bool
 
 	// Configurable endpoints so offline tests can point to httptest servers.
 	DropboxAuthBaseURL    string
@@ -104,13 +105,22 @@ func NewService(pool *pgxpool.Pool, cipher *crypto.Cipher, exportSvc *export.Ser
 		cipher:                cipher,
 		exportSvc:             exportSvc,
 		cfg:                   cfg,
-		httpClient:            &http.Client{Timeout: 3 * time.Minute},
+		httpClient:            newCloudHTTPClient(false),
 		DropboxAuthBaseURL:    "https://www.dropbox.com/oauth2/authorize",
 		DropboxAPIBaseURL:     "https://api.dropboxapi.com",
 		DropboxContentBaseURL: "https://content.dropboxapi.com",
 		GoogleTokenURL:        "https://oauth2.googleapis.com/token",
 		GoogleAPIBaseURL:      "https://www.googleapis.com/drive/v3",
 		GoogleUploadBaseURL:   "https://www.googleapis.com/upload/drive/v3",
+	}
+}
+
+// SetHTTPClientForTests overrides the guarded outbound client for deterministic
+// integration tests. Production code should always use NewService's client.
+func (s *Service) SetHTTPClientForTests(client *http.Client) {
+	if client != nil {
+		s.httpClient = client
+		s.allowPrivateTestURLs = true
 	}
 }
 
@@ -214,7 +224,6 @@ func (s *Service) requestTokens(ctx context.Context, tokenURL string, form url.V
 	if err != nil {
 		return nil, fmt.Errorf("oauth token request failed: %w", err)
 	}
-	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 2048))
@@ -226,7 +235,7 @@ func (s *Service) requestTokens(ctx context.Context, tokenURL string, form url.V
 		RefreshToken string `json:"refresh_token"`
 		ExpiresIn    int    `json:"expires_in"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&parsed); err != nil {
+	if err := decodeCloudJSON(resp, &parsed); err != nil {
 		return nil, fmt.Errorf("decoding oauth token response: %w", err)
 	}
 	if parsed.ExpiresIn <= 0 {
@@ -272,16 +281,18 @@ func (s *Service) UploadDropbox(ctx context.Context, accessToken, folderPath, fi
 	if err != nil {
 		return nil, fmt.Errorf("dropbox upload failed: %w", err)
 	}
-	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		b, _ := io.ReadAll(io.LimitReader(resp.Body, 2048))
+		_ = resp.Body.Close()
 		return nil, fmt.Errorf("dropbox upload returned HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(b)))
 	}
 
 	var meta struct {
 		ID string `json:"id"`
 	}
-	_ = json.NewDecoder(resp.Body).Decode(&meta)
+	if err := decodeCloudJSON(resp, &meta); err != nil {
+		return nil, fmt.Errorf("decoding dropbox upload response: %w", err)
+	}
 
 	publicURL, err := s.ensureDropboxDirectLink(ctx, accessToken, remotePath)
 	if err != nil {
@@ -314,15 +325,15 @@ func (s *Service) ensureDropboxDirectLink(ctx context.Context, accessToken, remo
 	if err != nil {
 		return "", fmt.Errorf("creating dropbox shared link: %w", err)
 	}
-	defer resp.Body.Close()
-
 	if resp.StatusCode == http.StatusOK {
 		var linkResp struct {
 			URL string `json:"url"`
 		}
-		if err := json.NewDecoder(resp.Body).Decode(&linkResp); err == nil && linkResp.URL != "" {
+		if err := decodeCloudJSON(resp, &linkResp); err == nil && linkResp.URL != "" {
 			return toDropboxDirectURL(linkResp.URL), nil
 		}
+	} else {
+		_ = resp.Body.Close()
 	}
 
 	// Fallback: shared link already exists — fetch existing link so URL stays static.
@@ -343,8 +354,8 @@ func (s *Service) ensureDropboxDirectLink(ctx context.Context, accessToken, remo
 	if err != nil {
 		return "", fmt.Errorf("listing dropbox shared links: %w", err)
 	}
-	defer listResp.Body.Close()
 	if listResp.StatusCode != http.StatusOK {
+		_ = listResp.Body.Close()
 		return "", fmt.Errorf("dropbox list_shared_links returned HTTP %d", listResp.StatusCode)
 	}
 
@@ -353,7 +364,7 @@ func (s *Service) ensureDropboxDirectLink(ctx context.Context, accessToken, remo
 			URL string `json:"url"`
 		} `json:"links"`
 	}
-	if err := json.NewDecoder(listResp.Body).Decode(&parsed); err != nil || len(parsed.Links) == 0 {
+	if err := decodeCloudJSON(listResp, &parsed); err != nil || len(parsed.Links) == 0 {
 		return "", fmt.Errorf("no dropbox shared link found for %s", remotePath)
 	}
 	return toDropboxDirectURL(parsed.Links[0].URL), nil
@@ -450,7 +461,6 @@ func (s *Service) UploadGoogleDrive(
 	if err != nil {
 		return nil, fmt.Errorf("google drive create failed: %w", err)
 	}
-	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusCreated {
 		b, _ := io.ReadAll(io.LimitReader(resp.Body, 2048))
 		return nil, fmt.Errorf("google drive create returned HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(b)))
@@ -459,7 +469,7 @@ func (s *Service) UploadGoogleDrive(
 	var created struct {
 		ID string `json:"id"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&created); err != nil || created.ID == "" {
+	if err := decodeCloudJSON(resp, &created); err != nil || created.ID == "" {
 		return nil, fmt.Errorf("google drive did not return a file id")
 	}
 
@@ -565,17 +575,17 @@ func (s *Service) ExecuteTarget(ctx context.Context, targetID uuid.UUID) (*PushS
 	started := time.Now().UTC()
 
 	var (
-		layoutID         uuid.UUID
-		userID           *uuid.UUID
-		provider         string
-		accessEnc        []byte
-		refreshEnc       []byte
-		tokenExpiresAt   *time.Time
-		remoteFolder     string
-		m3uName          string
-		epgName          string
-		m3uRemoteFileID  *string
-		epgRemoteFileID  *string
+		layoutID        uuid.UUID
+		userID          *uuid.UUID
+		provider        string
+		accessEnc       []byte
+		refreshEnc      []byte
+		tokenExpiresAt  *time.Time
+		remoteFolder    string
+		m3uName         string
+		epgName         string
+		m3uRemoteFileID *string
+		epgRemoteFileID *string
 	)
 	err := s.pool.QueryRow(ctx, `
 		SELECT
