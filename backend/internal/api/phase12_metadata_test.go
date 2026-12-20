@@ -178,6 +178,7 @@ func TestPhase12ContentMetadataHub(t *testing.T) {
 		mockProviders.URL+"/itunes",
 		mockProviders.URL+"/imdb/title.ratings.tsv.gz",
 	)
+	metaSvc.SetHTTPClientForTests(mockProviders.Client())
 
 	// Save mock TMDB & OMDb keys (and restore empty after test)
 	tmdbKey := "mock-tmdb-key"

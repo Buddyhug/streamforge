@@ -78,3 +78,7 @@ Execute phases sequentially. Mark items `[x]` only after unit/integration tests 
 ## Phase 15: Subtitle Download Hardening
 - [x] **15.1 Guarded subtitle downloads:** Route subtitle provider and download requests through a DNS-aware HTTP client, reject local/private destinations and unsafe redirects, and reject oversized provider or subtitle responses instead of truncating them.
 - [x] **Phase 15 Verification:** Cover private DNS answers, unsafe URLs, and oversized responses; preserve subtitle provider integration coverage through explicit test-only HTTP client injection, then pass the complete backend and frontend checkpoints.
+
+## Phase 16: Metadata Provider Hardening
+- [x] **16.1 Guarded metadata providers:** Route TMDB, OMDb, TVMaze, iTunes, and IMDb dataset requests through a DNS-aware HTTP client, reject local/private destinations and unsafe redirects, and bound metadata JSON and compressed dataset responses without changing streaming TSV ingestion.
+- [x] **Phase 16 Verification:** Cover private DNS answers, unsafe URLs, unsafe redirects, and oversized metadata responses; preserve the metadata integration path through explicit test-only HTTP client injection, then pass the complete backend and frontend checkpoints.
