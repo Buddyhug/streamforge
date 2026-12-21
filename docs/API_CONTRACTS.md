@@ -129,6 +129,9 @@ The XC server must strictly conform to legacy Xtream Codes schemas so third-part
 - `GET /api/v1/metadata/catalog/threads` / `POST /api/v1/metadata/catalog/threads` — List or create curated movie/show threads backed by a Trakt API path or ChillLink-compatible JSON feed URL.
 - `POST /api/v1/metadata/catalog/threads/{id}/sync` — Fetch and atomically replace a thread's cached items after a successful provider response.
 - `GET /api/v1/metadata/catalog/threads/{id}/items?limit=12` — Read normalized cached items for a thread.
+- `POST /api/v1/metadata/catalog/threads/{id}/match` — Snapshot a selected XC source catalog and match it to the thread by IMDb/TMDB ID, exact title/year, or review-only fuzzy title. The request accepts `{ "source_id": "uuid", "auto_approve_exact": true }`.
+- `GET /api/v1/metadata/catalog/threads/{id}/matches?source_id=uuid` / `PATCH /api/v1/metadata/catalog/matches/{matchId}` — Review and approve or reject source matches. Fuzzy matches are not playable until approved.
+- `GET /api/v1/watch/catalog-threads/{threadId}/items?source_id=uuid&media_type=movie|series` — Viewer-safe list of approved curated items containing only the existing XC media type and upstream ID needed by the playback routes. Credentials and direct stream URLs are never returned.
 - `DELETE /api/v1/metadata/catalog/threads/{id}` — Delete custom threads; built-in system threads cannot be deleted.
 - Curated catalog items remain separate from raw `provider_channels` and XC passthrough data. A failed sync preserves the previous item set.
 

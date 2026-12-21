@@ -18,7 +18,7 @@ import {
 } from 'lucide-react';
 import { api } from '../api/client';
 import { loadHls, type HlsInstance } from '../lib/hls';
-import type { GuideChannel, SubtitleTrack, WatchSeriesItem } from '../types/api';
+import type { CatalogPlaybackItem, GuideChannel, SubtitleTrack, WatchSeriesItem } from '../types/api';
 
 interface WatchPortalPageProps {
   cinemaMode: boolean;
@@ -35,6 +35,18 @@ interface ActiveStream {
   subtitles: SubtitleTrack[];
   channelIndex?: number;
   channelId?: string;
+}
+
+function CuratedMovieCard({ item, onPlay }: { item: CatalogPlaybackItem; onPlay: () => void }) {
+  return (
+    <button type="button" onClick={onPlay} className="group text-left rounded-xl border border-slate-800 bg-slate-900/70 hover:border-indigo-500/60 overflow-hidden transition flex flex-col">
+      <div className="relative aspect-[2/3] w-full bg-slate-950 overflow-hidden">
+        {item.poster_url ? <img src={item.poster_url} alt={item.title} loading="lazy" className="w-full h-full object-cover group-hover:scale-105 transition duration-300" /> : <div className="w-full h-full flex items-center justify-center text-slate-700"><Film className="w-10 h-10" /></div>}
+        <div className="absolute inset-0 bg-black/50 opacity-0 group-hover:opacity-100 transition flex items-center justify-center"><div className="h-11 w-11 rounded-full bg-indigo-600 text-white flex items-center justify-center shadow-lg"><Play className="w-5 h-5 fill-current ml-0.5" /></div></div>
+      </div>
+      <div className="p-2.5"><div className="text-xs font-semibold text-white line-clamp-2 leading-snug">{item.title}</div>{item.release_year > 0 && <div className="mt-1 text-[10px] text-slate-500">{item.release_year}</div>}</div>
+    </button>
+  );
 }
 
 export function WatchPortalPage({ cinemaMode, onToggleCinemaMode }: WatchPortalPageProps) {
@@ -56,6 +68,8 @@ export function WatchPortalPage({ cinemaMode, onToggleCinemaMode }: WatchPortalP
   const [movieSearch, setMovieSearch] = useState('');
   const [seriesCategory, setSeriesCategory] = useState('');
   const [seriesSearch, setSeriesSearch] = useState('');
+  const [movieThreadID, setMovieThreadID] = useState('');
+  const [seriesThreadID, setSeriesThreadID] = useState('');
   const [activeSeries, setActiveSeries] = useState<WatchSeriesItem | null>(null);
   const [selectedSeasonIdx, setSelectedSeasonIdx] = useState(0);
 
@@ -71,6 +85,9 @@ export function WatchPortalPage({ cinemaMode, onToggleCinemaMode }: WatchPortalP
 
   const layouts = catalogQuery.data?.layouts ?? [];
   const vodSources = catalogQuery.data?.vod_sources ?? [];
+  const catalogThreads = catalogQuery.data?.catalog_threads ?? [];
+  const movieThreads = catalogThreads.filter((thread) => thread.media_type === 'movie' || thread.media_type === 'mixed');
+  const seriesThreads = catalogThreads.filter((thread) => thread.media_type === 'series' || thread.media_type === 'mixed');
 
   useEffect(() => {
     if (!selectedLayoutId && layouts.length > 0) {
@@ -121,6 +138,18 @@ export function WatchPortalPage({ cinemaMode, onToggleCinemaMode }: WatchPortalP
     queryKey: ['watch-series-info', selectedSourceId, activeSeries?.series_id],
     queryFn: () => api.getWatchSeriesInfo(selectedSourceId, activeSeries!.series_id),
     enabled: Boolean(selectedSourceId && activeSeries),
+  });
+
+  const curatedMoviesQuery = useQuery({
+    queryKey: ['watch-curated-movies', movieThreadID, selectedSourceId],
+    queryFn: () => api.listWatchCatalogThreadItems(movieThreadID, selectedSourceId, 'movie'),
+    enabled: section === 'movies' && Boolean(movieThreadID && selectedSourceId),
+  });
+
+  const curatedSeriesQuery = useQuery({
+    queryKey: ['watch-curated-series', seriesThreadID, selectedSourceId],
+    queryFn: () => api.listWatchCatalogThreadItems(seriesThreadID, selectedSourceId, 'series'),
+    enabled: section === 'series' && Boolean(seriesThreadID && selectedSourceId),
   });
 
   const liveChannels = guideQuery.data?.channels ?? [];
@@ -527,6 +556,7 @@ export function WatchPortalPage({ cinemaMode, onToggleCinemaMode }: WatchPortalP
             <select
               value={movieCategory}
               onChange={(e) => setMovieCategory(e.target.value)}
+              disabled={Boolean(movieThreadID)}
               className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs text-white"
             >
               <option value="">All Movie Categories</option>
@@ -536,12 +566,32 @@ export function WatchPortalPage({ cinemaMode, onToggleCinemaMode }: WatchPortalP
                 </option>
               ))}
             </select>
+            {movieThreads.length > 0 && (
+              <select
+                value={movieThreadID}
+                onChange={(e) => { setMovieThreadID(e.target.value); setMovieCategory(''); }}
+                className="rounded-lg border border-indigo-500/40 bg-indigo-950/40 px-3 py-1.5 text-xs text-indigo-100"
+              >
+                <option value="">Curated lists…</option>
+                {movieThreads.map((thread) => <option key={thread.id} value={thread.id}>{thread.name}</option>)}
+              </select>
+            )}
             <span className="text-xs text-slate-400">
-              {(moviesQuery.data?.total ?? 0).toLocaleString()} movies available
+              {movieThreadID ? `${(curatedMoviesQuery.data?.items ?? []).length} curated matches` : `${(moviesQuery.data?.total ?? 0).toLocaleString()} movies available`}
             </span>
           </div>
 
-          {moviesQuery.isLoading ? (
+          {movieThreadID ? (
+            curatedMoviesQuery.isLoading ? (
+              <div className="py-12 flex items-center justify-center gap-2 text-xs text-slate-400"><Loader2 className="w-4 h-4 animate-spin" /> Loading curated movies...</div>
+            ) : (
+              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-3.5">
+                {(curatedMoviesQuery.data?.items ?? []).map((item) => (
+                  <CuratedMovieCard key={item.catalog_item_id} item={item} onPlay={() => playVODMut.mutate({ mediaType: 'movie', itemId: item.upstream_id, ext: 'mp4', title: item.title, subtitle: item.release_year ? String(item.release_year) : undefined })} />
+                ))}
+              </div>
+            )
+          ) : moviesQuery.isLoading ? (
             <div className="py-12 flex items-center justify-center gap-2 text-xs text-slate-400">
               <Loader2 className="w-4 h-4 animate-spin" />
               Loading movie catalog...
@@ -617,6 +667,7 @@ export function WatchPortalPage({ cinemaMode, onToggleCinemaMode }: WatchPortalP
             <select
               value={seriesCategory}
               onChange={(e) => setSeriesCategory(e.target.value)}
+              disabled={Boolean(seriesThreadID)}
               className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs text-white"
             >
               <option value="">All Series Categories</option>
@@ -626,8 +677,18 @@ export function WatchPortalPage({ cinemaMode, onToggleCinemaMode }: WatchPortalP
                 </option>
               ))}
             </select>
+            {seriesThreads.length > 0 && (
+              <select
+                value={seriesThreadID}
+                onChange={(e) => { setSeriesThreadID(e.target.value); setSeriesCategory(''); }}
+                className="rounded-lg border border-indigo-500/40 bg-indigo-950/40 px-3 py-1.5 text-xs text-indigo-100"
+              >
+                <option value="">Curated lists…</option>
+                {seriesThreads.map((thread) => <option key={thread.id} value={thread.id}>{thread.name}</option>)}
+              </select>
+            )}
             <span className="text-xs text-slate-400">
-              {(seriesQuery.data?.total ?? 0).toLocaleString()} series available
+              {seriesThreadID ? `${(curatedSeriesQuery.data?.items ?? []).length} curated matches` : `${(seriesQuery.data?.total ?? 0).toLocaleString()} series available`}
             </span>
           </div>
 
@@ -708,7 +769,20 @@ export function WatchPortalPage({ cinemaMode, onToggleCinemaMode }: WatchPortalP
             </div>
           )}
 
-          {seriesQuery.isLoading ? (
+          {seriesThreadID ? (
+            curatedSeriesQuery.isLoading ? (
+              <div className="py-12 flex items-center justify-center gap-2 text-xs text-slate-400"><Loader2 className="w-4 h-4 animate-spin" /> Loading curated shows...</div>
+            ) : (
+              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-3.5">
+                {(curatedSeriesQuery.data?.items ?? []).map((item) => (
+                  <button key={item.catalog_item_id} type="button" onClick={() => { setActiveSeries({ series_id: item.upstream_id, name: item.title, category_id: '', cover: item.poster_url || '', plot: item.overview, year: item.release_year ? String(item.release_year) : undefined }); setSelectedSeasonIdx(0); }} className="group text-left rounded-xl border border-slate-800 bg-slate-900/70 hover:border-indigo-500/60 overflow-hidden transition flex flex-col">
+                    <div className="relative aspect-[2/3] w-full bg-slate-950 overflow-hidden">{item.poster_url ? <img src={item.poster_url} alt={item.title} loading="lazy" className="w-full h-full object-cover group-hover:scale-105 transition duration-300" /> : <div className="w-full h-full flex items-center justify-center text-slate-700"><Clapperboard className="w-10 h-10" /></div>}</div>
+                    <div className="p-2.5"><div className="text-xs font-semibold text-white line-clamp-2 leading-snug">{item.title}</div></div>
+                  </button>
+                ))}
+              </div>
+            )
+          ) : seriesQuery.isLoading ? (
             <div className="py-12 flex items-center justify-center gap-2 text-xs text-slate-400">
               <Loader2 className="w-4 h-4 animate-spin" />
               Loading TV series catalog...

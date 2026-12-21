@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   ExternalLink,
   Film,
+  Link2,
   Layers3,
   Loader2,
   Plus,
@@ -35,6 +36,8 @@ export function CatalogThreadsPanel() {
   const [mediaType, setMediaType] = useState<'movie' | 'series' | 'mixed'>('movie');
   const [provider, setProvider] = useState<'trakt' | 'chilllink'>('trakt');
   const [sourceRef, setSourceRef] = useState('movies/popular');
+  const [matchSourceID, setMatchSourceID] = useState('');
+  const [matchMessage, setMatchMessage] = useState<string | null>(null);
 
   const settingsQuery = useQuery({
     queryKey: ['catalog-settings'],
@@ -45,10 +48,19 @@ export function CatalogThreadsPanel() {
     queryFn: api.listCatalogThreads,
   });
   const threads = threadsQuery.data?.threads ?? [];
+  const sourcesQuery = useQuery({
+    queryKey: ['sources'],
+    queryFn: api.listSources,
+  });
+  const xcSources = (sourcesQuery.data?.sources ?? []).filter((source) => source.source_type === 'xc_api');
 
   useEffect(() => {
     if (!selectedID && threads.length > 0) setSelectedID(threads[0].id);
   }, [selectedID, threads]);
+
+  useEffect(() => {
+    if (!matchSourceID && xcSources.length > 0) setMatchSourceID(xcSources[0].id);
+  }, [matchSourceID, xcSources]);
 
   const itemsQuery = useQuery({
     queryKey: ['catalog-thread-items', selectedID],
@@ -123,6 +135,26 @@ export function CatalogThreadsPanel() {
 
   const selectedThread = threads.find((thread) => thread.id === selectedID);
   const items = itemsQuery.data?.items ?? [];
+  const matchesQuery = useQuery({
+    queryKey: ['catalog-matches', selectedID, matchSourceID],
+    queryFn: () => api.listCatalogMatches(selectedID, matchSourceID),
+    enabled: Boolean(selectedID && matchSourceID),
+  });
+  const matches = matchesQuery.data?.matches ?? [];
+  const reviewMatches = matches.filter((match) => !match.is_approved);
+  const matchMut = useMutation({
+    mutationFn: () => api.matchCatalogThread(selectedID, matchSourceID),
+    onSuccess: (result) => {
+      setMatchMessage(`${result.approved} approved · ${result.needs_review} need review · ${result.unmatched} unmatched.`);
+      qc.invalidateQueries({ queryKey: ['catalog-matches'] });
+    },
+    onError: (error) => setMatchMessage(`Match failed: ${(error as Error).message}`),
+  });
+  const approveMut = useMutation({
+    mutationFn: (input: { id: string; approved: boolean }) => api.setCatalogMatchApproval(input.id, input.approved),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['catalog-matches'] }),
+    onError: (error) => setMatchMessage(`Approval failed: ${(error as Error).message}`),
+  });
 
   return (
     <section className="rounded-xl border border-indigo-500/20 bg-gradient-to-br from-indigo-500/[.08] via-slate-900/70 to-slate-900/70 p-5 space-y-5">
@@ -133,7 +165,7 @@ export function CatalogThreadsPanel() {
             Catalog threads
           </h2>
           <p className="text-xs text-slate-400 mt-1 max-w-2xl">
-            Precreated movie and show lists that can sit alongside your XC catalog. They cache discovery metadata without changing raw provider categories or stream URLs.
+            Precreated movie and show lists that can link to playable XC titles. Matching stores stable IDs only; raw provider categories, credentials, and stream URLs stay untouched.
           </p>
         </div>
         <div className="rounded-lg border border-slate-700/80 bg-slate-950/60 px-3 py-2 text-[11px] text-slate-400">
@@ -239,6 +271,33 @@ export function CatalogThreadsPanel() {
                   <div className="text-[10px] text-slate-500 mt-0.5">{selectedThread.description || 'Sync this thread to cache its current titles.'}</div>
                 </div>
                 {selectedThread.last_synced_at && <span className="text-[10px] text-slate-500">Updated {new Date(selectedThread.last_synced_at).toLocaleString()}</span>}
+              </div>
+              <div className="mb-4 rounded-lg border border-indigo-500/20 bg-indigo-500/[.06] p-3 space-y-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <Link2 className="w-3.5 h-3.5 text-indigo-300" />
+                  <span className="text-[11px] font-semibold text-slate-200">Connect to a playable XC source</span>
+                  <select value={matchSourceID} onChange={(event) => setMatchSourceID(event.target.value)} className={`${inputClass} max-w-xs`}>
+                    <option value="">Choose source…</option>
+                    {xcSources.map((source) => <option key={source.id} value={source.id}>{source.name}</option>)}
+                  </select>
+                  <button type="button" onClick={() => matchMut.mutate()} disabled={!matchSourceID || matchMut.isPending || items.length === 0} className="inline-flex items-center gap-1.5 rounded-md bg-indigo-500 px-2.5 py-1.5 text-[10px] font-semibold text-white hover:bg-indigo-400 disabled:opacity-50">
+                    {matchMut.isPending ? <Loader2 className="w-3 h-3 animate-spin" /> : <Link2 className="w-3 h-3" />}
+                    Match &amp; enable playback
+                  </button>
+                </div>
+                <p className="text-[10px] text-slate-500">IDs are matched first, then exact title/year. Fuzzy matches stay off until you approve them.</p>
+                {matchMessage && <p className="text-[10px] text-slate-300">{matchMessage}</p>}
+                {reviewMatches.length > 0 && (
+                  <div className="space-y-1.5 pt-1">
+                    <div className="text-[10px] font-semibold text-amber-300">Review {reviewMatches.length} fuzzy match{reviewMatches.length === 1 ? '' : 'es'}</div>
+                    {reviewMatches.slice(0, 4).map((match) => (
+                      <div key={match.id} className="flex items-center justify-between gap-2 rounded-md bg-slate-950/70 px-2 py-1.5 text-[10px]">
+                        <span className="truncate text-slate-300">{match.catalog_title} → {match.source_title}</span>
+                        <button type="button" onClick={() => approveMut.mutate({ id: match.id, approved: true })} disabled={approveMut.isPending} className="shrink-0 rounded bg-emerald-500/15 px-2 py-1 font-semibold text-emerald-300 hover:bg-emerald-500/25 disabled:opacity-50">Approve</button>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
               {itemsQuery.isPending ? (
                 <div className="flex items-center gap-2 text-xs text-slate-500 py-6"><Loader2 className="w-4 h-4 animate-spin" /> Loading items…</div>

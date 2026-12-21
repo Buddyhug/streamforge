@@ -907,6 +907,47 @@ export interface CatalogSyncResult {
   synced_at: string;
 }
 
+export interface CatalogMatch {
+  id: string;
+  catalog_item_id: string;
+  source_id: string;
+  source_item_id: string;
+  media_type: 'movie' | 'series';
+  upstream_id: string;
+  catalog_title: string;
+  source_title: string;
+  release_year: number;
+  poster_url?: string;
+  match_method: 'imdb_id' | 'tmdb_id' | 'exact_title_year' | 'fuzzy_title';
+  match_score: number;
+  is_approved: boolean;
+  updated_at: string;
+}
+
+export interface CatalogMatchResult {
+  thread_id: string;
+  source_id: string;
+  source_items: number;
+  catalog_items: number;
+  matched: number;
+  approved: number;
+  needs_review: number;
+  unmatched: number;
+  matched_at: string;
+}
+
+export interface CatalogPlaybackItem {
+  catalog_item_id: string;
+  media_type: 'movie' | 'series';
+  upstream_id: string;
+  title: string;
+  release_year: number;
+  overview?: string;
+  poster_url?: string;
+  match_method: CatalogMatch['match_method'];
+  match_score: number;
+}
+
 export interface RegionOption {
   id: string;
   name: string;
@@ -971,6 +1012,7 @@ export interface TVSetupInfo {
 export interface WatchCatalog {
   layouts: Array<{ id: string; name: string; channel_count: number }>;
   vod_sources: Array<{ id: string; name: string }>;
+  catalog_threads: CatalogThread[];
 }
 
 export interface WatchSeriesItem {

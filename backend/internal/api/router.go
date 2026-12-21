@@ -205,6 +205,7 @@ func (s *Server) Router() http.Handler {
 			r.Get("/watch/sources/{sourceId}/series", s.handleWatchListSeries)
 			r.Get("/watch/sources/{sourceId}/series/{seriesId}", s.handleWatchSeriesInfo)
 			r.Get("/watch/sources/{sourceId}/play/{mediaType}/{itemId}", s.handleWatchPlayVOD)
+			r.Get("/watch/catalog-threads/{threadId}/items", s.handleWatchCatalogThreadItems)
 			r.Get("/languages", s.handleListLanguages)
 			r.Get("/regions", s.handleListRegions)
 			r.Get("/layouts", s.handleListLayouts)
@@ -356,6 +357,9 @@ func (s *Server) Router() http.Handler {
 				r.Delete("/metadata/catalog/threads/{id}", s.handleDeleteCatalogThread)
 				r.Post("/metadata/catalog/threads/{id}/sync", s.handleSyncCatalogThread)
 				r.Get("/metadata/catalog/threads/{id}/items", s.handleListCatalogThreadItems)
+				r.Post("/metadata/catalog/threads/{id}/match", s.handleMatchCatalogThread)
+				r.Get("/metadata/catalog/threads/{id}/matches", s.handleListCatalogMatches)
+				r.Patch("/metadata/catalog/matches/{matchId}", s.handleSetCatalogMatchApproval)
 
 				// Multi-User Management
 				r.Get("/users", s.handleListUsers)

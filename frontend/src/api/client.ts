@@ -13,6 +13,9 @@ import type {
   BulkEditResult,
   ChannelPreviewResponse,
   CloudSyncTarget,
+  CatalogMatch,
+  CatalogMatchResult,
+  CatalogPlaybackItem,
   CatalogSettings,
   CatalogSyncResult,
   CatalogThread,
@@ -984,6 +987,20 @@ export const api = {
     request<{ items: CatalogThreadItem[] }>(
       `/api/v1/metadata/catalog/threads/${id}/items?limit=${encodeURIComponent(String(limit))}`,
     ),
+  matchCatalogThread: (threadId: string, sourceId: string, autoApproveExact = true) =>
+    request<CatalogMatchResult>(`/api/v1/metadata/catalog/threads/${threadId}/match`, {
+      method: 'POST',
+      body: JSON.stringify({ source_id: sourceId, auto_approve_exact: autoApproveExact }),
+    }),
+  listCatalogMatches: (threadId: string, sourceId: string) =>
+    request<{ matches: CatalogMatch[] }>(
+      `/api/v1/metadata/catalog/threads/${threadId}/matches?source_id=${encodeURIComponent(sourceId)}`,
+    ),
+  setCatalogMatchApproval: (matchId: string, isApproved: boolean) =>
+    request<{ is_approved: boolean }>(`/api/v1/metadata/catalog/matches/${matchId}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ is_approved: isApproved }),
+    }),
 
   // US Regions & State-Based Local TV Programming
   listRegions: () => request<{ regions: RegionOption[] }>('/api/v1/regions'),
@@ -1073,4 +1090,11 @@ export const api = {
     request<{ stream_url: string; is_hls: boolean; subtitles: SubtitleTrack[] }>(
       `/api/v1/watch/sources/${sourceId}/play/${mediaType}/${encodeURIComponent(itemId)}?ext=${encodeURIComponent(ext)}`,
     ),
+  listWatchCatalogThreadItems: (threadId: string, sourceId: string, mediaType?: 'movie' | 'series', limit = 250) => {
+    const sp = new URLSearchParams({ source_id: sourceId, limit: String(limit) });
+    if (mediaType) sp.set('media_type', mediaType);
+    return request<{ items: CatalogPlaybackItem[] }>(
+      `/api/v1/watch/catalog-threads/${threadId}/items?${sp.toString()}`,
+    );
+  },
 };

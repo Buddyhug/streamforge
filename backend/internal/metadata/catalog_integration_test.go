@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/google/uuid"
 	"github.com/streamforge/backend/internal/crypto"
 	"github.com/streamforge/backend/internal/db"
 )
@@ -103,6 +104,29 @@ func TestCatalogThreadSyncRetainsPreviousItemsOnProviderFailure(t *testing.T) {
 	items, err := service.ListCatalogThreadItems(ctx, thread.ID, 10)
 	if err != nil || len(items) != 2 {
 		t.Fatalf("expected 2 cached items, got %d (%v)", len(items), err)
+	}
+
+	baseEnc, _ := cipher.EncryptString("https://provider.example")
+	userEnc, _ := cipher.EncryptString("provider-user")
+	passEnc, _ := cipher.EncryptString("provider-password")
+	sourceID := uuid.New()
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO sources (id, name, source_type, base_url_enc, username_enc, password_enc)
+		VALUES ($1, 'Catalog match integration source', 'xc_api', $2, $3, $4)
+	`, sourceID, baseEnc, userEnc, passEnc); err != nil {
+		t.Fatalf("creating source failed: %v", err)
+	}
+	defer func() { _, _ = pool.Exec(ctx, `DELETE FROM sources WHERE id = $1`, sourceID) }()
+	matchResult, err := service.MatchCatalogThread(ctx, thread.ID, sourceID, []CatalogSourceItemInput{
+		{MediaType: "movie", UpstreamID: "vod-1", Title: "Arrival", ReleaseYear: 2016, IMDbID: "tt2543164"},
+		{MediaType: "series", UpstreamID: "series-1", Title: "The Bear", ReleaseYear: 2022, TMDBID: 136315},
+	}, true)
+	if err != nil || matchResult.Matched != 2 || matchResult.Approved != 2 || matchResult.Unmatched != 0 {
+		t.Fatalf("catalog matching failed: result=%+v err=%v", matchResult, err)
+	}
+	playable, err := service.ListApprovedCatalogItems(ctx, thread.ID, sourceID, "", 10)
+	if err != nil || len(playable) != 2 || playable[0].UpstreamID == "" {
+		t.Fatalf("expected two approved playback items, got %+v (%v)", playable, err)
 	}
 
 	status = http.StatusBadGateway
