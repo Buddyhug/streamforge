@@ -125,7 +125,7 @@ export function DashboardPage({ user, onUserUpdated, onNavigate }: DashboardPage
     },
     {
       done: (m?.layouts ?? 0) > 0 && (m?.layout_channels ?? 0) > 0,
-      label: 'Curate a custom layout & run Stream Health Check',
+      label: 'Curate a custom layout',
       action: () => onNavigate('layouts'),
       cta: 'Editor',
     },

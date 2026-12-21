@@ -15,6 +15,7 @@ import (
 	"github.com/streamforge/backend/internal/aed"
 	"github.com/streamforge/backend/internal/ai"
 	"github.com/streamforge/backend/internal/auth"
+	"github.com/streamforge/backend/internal/clientip"
 	"github.com/streamforge/backend/internal/cloud"
 	"github.com/streamforge/backend/internal/crypto"
 	"github.com/streamforge/backend/internal/epg"
@@ -58,6 +59,7 @@ type Server struct {
 	streamProxyClient *http.Client
 	loginLimiter      *slidingRateLimiter
 	oauthNonces       *nonceStore
+	clientIPResolver  *clientip.Resolver
 }
 
 // SetAllowPrivateProxy permits proxying to loopback/private hosts (used only in local automated tests).
@@ -135,6 +137,15 @@ func NewServer(
 		streamProxyClient: newSSRFSafeHTTPClient(0, false),
 		loginLimiter:      newSlidingRateLimiter(15, 5*time.Minute),
 		oauthNonces:       newNonceStore(),
+		clientIPResolver:  clientip.NewDefaultResolver(),
+	}
+}
+
+// SetClientIPResolver configures which reverse proxies may provide forwarding
+// headers used for login rate limiting.
+func (s *Server) SetClientIPResolver(resolver *clientip.Resolver) {
+	if resolver != nil {
+		s.clientIPResolver = resolver
 	}
 }
 
@@ -142,21 +153,10 @@ func NewServer(
 func (s *Server) Router() http.Handler {
 	r := chi.NewRouter()
 	r.Use(middleware.RequestID)
-	r.Use(middleware.RealIP)
+	r.Use(securityHeaders)
+	r.Use(requestLogger)
 	r.Use(middleware.Recoverer)
-	allowedOrigins := []string{"*"}
-	if rawOrigins := strings.TrimSpace(os.Getenv("CORS_ALLOWED_ORIGINS")); rawOrigins != "" {
-		parts := strings.Split(rawOrigins, ",")
-		cleaned := make([]string, 0, len(parts))
-		for _, p := range parts {
-			if t := strings.TrimSpace(p); t != "" {
-				cleaned = append(cleaned, t)
-			}
-		}
-		if len(cleaned) > 0 {
-			allowedOrigins = cleaned
-		}
-	}
+	allowedOrigins := configuredCORSOrigins(os.Getenv("CORS_ALLOWED_ORIGINS"))
 	r.Use(cors.Handler(cors.Options{
 		AllowedOrigins:   allowedOrigins,
 		AllowedMethods:   []string{"GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"},
@@ -205,6 +205,7 @@ func (s *Server) Router() http.Handler {
 			r.Get("/watch/sources/{sourceId}/series", s.handleWatchListSeries)
 			r.Get("/watch/sources/{sourceId}/series/{seriesId}", s.handleWatchSeriesInfo)
 			r.Get("/watch/sources/{sourceId}/play/{mediaType}/{itemId}", s.handleWatchPlayVOD)
+			r.Get("/watch/catalog-threads/{threadId}/items", s.handleWatchCatalogThreadItems)
 			r.Get("/languages", s.handleListLanguages)
 			r.Get("/regions", s.handleListRegions)
 			r.Get("/layouts", s.handleListLayouts)
@@ -349,6 +350,16 @@ func (s *Server) Router() http.Handler {
 				r.Get("/metadata/library", s.handleListMetadataLibrary)
 				r.Delete("/metadata/library/{id}", s.handleDeleteMetadataItem)
 				r.Post("/metadata/enrich-vod/{sourceId}", s.handleEnrichSourceVODMetadata)
+				r.Get("/metadata/catalog/settings", s.handleGetCatalogSettings)
+				r.Put("/metadata/catalog/settings", s.handleUpdateCatalogSettings)
+				r.Get("/metadata/catalog/threads", s.handleListCatalogThreads)
+				r.Post("/metadata/catalog/threads", s.handleCreateCatalogThread)
+				r.Delete("/metadata/catalog/threads/{id}", s.handleDeleteCatalogThread)
+				r.Post("/metadata/catalog/threads/{id}/sync", s.handleSyncCatalogThread)
+				r.Get("/metadata/catalog/threads/{id}/items", s.handleListCatalogThreadItems)
+				r.Post("/metadata/catalog/threads/{id}/match", s.handleMatchCatalogThread)
+				r.Get("/metadata/catalog/threads/{id}/matches", s.handleListCatalogMatches)
+				r.Patch("/metadata/catalog/matches/{matchId}", s.handleSetCatalogMatchApproval)
 
 				// Multi-User Management
 				r.Get("/users", s.handleListUsers)
@@ -372,7 +383,7 @@ func (s *Server) Router() http.Handler {
 }
 
 func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
-	clientIP := clientIPFromRequest(r)
+	clientIP := clientIPFromRequest(r, s.clientIPResolver)
 	if s.loginLimiter != nil && !s.loginLimiter.Allow(clientIP) {
 		w.Header().Set("Retry-After", "300")
 		writeError(w, http.StatusTooManyRequests, "rate_limited", "too many failed login attempts; please wait 5 minutes")

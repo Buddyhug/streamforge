@@ -267,7 +267,13 @@ func (s *Server) handleImportSourceXCEPG(w http.ResponseWriter, r *http.Request)
 }
 
 func (s *Server) handleUploadM3USource(w http.ResponseWriter, r *http.Request) {
+	limitRequestBody(w, r, maxM3URequestBytes)
+	defer cleanupMultipartForm(r)
 	if err := r.ParseMultipartForm(32 << 20); err != nil {
+		if isPayloadTooLarge(err) {
+			writePayloadTooLarge(w, "M3U upload request must be 512 MB or smaller")
+			return
+		}
 		writeError(w, http.StatusBadRequest, "bad_request", "expected multipart form with file")
 		return
 	}

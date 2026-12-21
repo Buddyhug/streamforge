@@ -15,6 +15,7 @@ import {
   Wand2,
 } from 'lucide-react';
 import { api } from '../api/client';
+import { CatalogThreadsPanel } from '../components/metadata/CatalogThreadsPanel';
 import type { MediaMetadataItem } from '../types/api';
 
 export function MetadataPage() {
@@ -236,6 +237,8 @@ export function MetadataPage() {
           </div>
         </div>
       </div>
+
+      <CatalogThreadsPanel />
 
       {/* Section 1: Provider Settings & Official IMDb Dataset Sync */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">

@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strings"
 	"testing"
 	"time"
 )
@@ -67,5 +68,23 @@ func TestPublisherRetriesWithSameIdempotencyKey(t *testing.T) {
 	ack, err := (Publisher{Client: client, BaseURL: "https://room.example.com"}).PublishWithRetry(context.Background(), NewManifest("rev-retry", "publish-retry", time.Now().UTC(), nil), "", 2, 0)
 	if err != nil || ack.Status != StatusAccepted || attempts != 2 {
 		t.Fatalf("retry failed: ack=%+v attempts=%d err=%v", ack, attempts, err)
+	}
+}
+
+func TestPublisherRejectsOversizedAcknowledgement(t *testing.T) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"revision":"rev-oversized","status":"accepted","idempotency_key":"publish-oversized","message":"` + strings.Repeat("x", maxAcknowledgementBodyBytes) + `"}`))
+	}))
+	defer server.Close()
+	client := &http.Client{Transport: roundTripperFunc(func(req *http.Request) (*http.Response, error) {
+		mapped := req.Clone(req.Context())
+		mapped.URL.Scheme = "https"
+		mapped.URL.Host = serverURLHost(server.URL)
+		return server.Client().Transport.RoundTrip(mapped)
+	})}
+	_, err := (Publisher{Client: client, BaseURL: "https://room.example.com"}).Publish(context.Background(), NewManifest("rev-oversized", "publish-oversized", time.Now().UTC(), nil), "")
+	if err == nil || !strings.Contains(err.Error(), "exceeds") {
+		t.Fatalf("expected oversized acknowledgement to be rejected, got %v", err)
 	}
 }

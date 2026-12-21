@@ -31,7 +31,13 @@ var allowedLogoExts = map[string]bool{
 }
 
 func (s *Server) handleUploadLogo(w http.ResponseWriter, r *http.Request) {
+	limitRequestBody(w, r, maxLogoRequestBytes)
+	defer cleanupMultipartForm(r)
 	if err := r.ParseMultipartForm(maxLogoBytes + (1 << 20)); err != nil {
+		if isPayloadTooLarge(err) {
+			writePayloadTooLarge(w, "logo upload request must be 8 MB or smaller")
+			return
+		}
 		writeError(w, http.StatusBadRequest, "bad_request", "expected multipart form with file")
 		return
 	}

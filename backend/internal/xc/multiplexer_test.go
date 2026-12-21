@@ -72,3 +72,24 @@ func TestSharedTunerMultiplexerSharesSingleUpstreamConnection(t *testing.T) {
 		t.Fatalf("expected 1 active tuner / 2 viewers / 1 connection saved, got %+v", snapDuring)
 	}
 }
+
+func TestSharedTunerMultiplexerDeliversFinitePayload(t *testing.T) {
+	const payload = "MOCK-TS-STREAM-PAYLOAD"
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "video/mp2t")
+		_, _ = w.Write([]byte(payload))
+	}))
+	defer upstream.Close()
+
+	mux := NewStreamMultiplexer()
+	defer mux.Close()
+
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/live/u/p/1.ts", nil)
+	if err := mux.ServeStream(rec, req, "ESPN HD", []string{upstream.URL + "/stream.ts"}); err != nil {
+		t.Fatalf("ServeStream returned error: %v", err)
+	}
+	if got := rec.Body.String(); got != payload {
+		t.Fatalf("expected finite payload %q, got %q", payload, got)
+	}
+}

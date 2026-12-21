@@ -196,8 +196,6 @@ func (m *StreamMultiplexer) ServeStream(
 		select {
 		case <-r.Context().Done():
 			return nil
-		case <-t.done:
-			return nil
 		case chunk, ok := <-sub.ch:
 			if !ok {
 				return nil
@@ -213,7 +211,13 @@ func (m *StreamMultiplexer) ServeStream(
 }
 
 func (m *StreamMultiplexer) pumpUpstream(ctx context.Context, t *sharedTuner, candidates []string, ua string) {
-	defer close(t.done)
+	defer func() {
+		// Close subscriber channels after the final upstream read has been
+		// queued. This lets ServeStream drain finite responses instead of
+		// racing a closed tuner signal and returning an empty body.
+		m.closeSubscribers(t)
+		close(t.done)
+	}()
 
 	var resp *http.Response
 	for _, target := range candidates {
@@ -273,6 +277,16 @@ func (m *StreamMultiplexer) pumpUpstream(ctx context.Context, t *sharedTuner, ca
 				return
 			}
 			return
+		}
+	}
+}
+
+func (m *StreamMultiplexer) closeSubscribers(t *sharedTuner) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	for sub := range t.subs {
+		if !sub.closed.Swap(true) {
+			close(sub.ch)
 		}
 	}
 }

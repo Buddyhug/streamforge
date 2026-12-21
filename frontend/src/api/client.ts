@@ -13,6 +13,13 @@ import type {
   BulkEditResult,
   ChannelPreviewResponse,
   CloudSyncTarget,
+  CatalogMatch,
+  CatalogMatchResult,
+  CatalogPlaybackItem,
+  CatalogSettings,
+  CatalogSyncResult,
+  CatalogThread,
+  CatalogThreadItem,
   CustomLogoPack,
   DashboardResponse,
   EPGChannel,
@@ -608,13 +615,16 @@ export const api = {
     }),
   getLayoutGuide: (
     layoutId: string,
-    opts: { hours?: number; offsetHours?: number; groupId?: string | null; lang?: string } = {},
+    opts: { hours?: number; offsetHours?: number; groupId?: string | null; lang?: string; page?: number; limit?: number; q?: string } = {},
   ) => {
     const params = new URLSearchParams();
     if (opts.hours) params.set('hours', String(opts.hours));
     if (opts.offsetHours) params.set('offset_hours', String(opts.offsetHours));
     if (opts.groupId) params.set('group_id', opts.groupId);
     if (opts.lang) params.set('lang', opts.lang);
+    if (opts.page) params.set('page', String(opts.page));
+    if (opts.limit) params.set('limit', String(opts.limit));
+    if (opts.q) params.set('q', opts.q);
     const qs = params.toString();
     return request<LayoutGuideResponse>(`/api/v1/layouts/${layoutId}/guide${qs ? `?${qs}` : ''}`);
   },
@@ -950,6 +960,47 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ media_type: mediaType, limit }),
     }),
+  getCatalogSettings: () => request<CatalogSettings>('/api/v1/metadata/catalog/settings'),
+  updateCatalogSettings: (payload: { trakt_client_id?: string; trakt_access_token?: string }) =>
+    request<CatalogSettings>('/api/v1/metadata/catalog/settings', {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+  listCatalogThreads: () => request<{ threads: CatalogThread[] }>('/api/v1/metadata/catalog/threads'),
+  createCatalogThread: (payload: {
+    name: string;
+    description?: string;
+    media_type: 'movie' | 'series' | 'mixed';
+    source_provider: 'trakt' | 'chilllink';
+    source_ref: string;
+    max_items?: number;
+  }) =>
+    request<CatalogThread>('/api/v1/metadata/catalog/threads', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  deleteCatalogThread: (id: string) =>
+    request<{ deleted: boolean }>(`/api/v1/metadata/catalog/threads/${id}`, { method: 'DELETE' }),
+  syncCatalogThread: (id: string) =>
+    request<CatalogSyncResult>(`/api/v1/metadata/catalog/threads/${id}/sync`, { method: 'POST' }),
+  listCatalogThreadItems: (id: string, limit = 12) =>
+    request<{ items: CatalogThreadItem[] }>(
+      `/api/v1/metadata/catalog/threads/${id}/items?limit=${encodeURIComponent(String(limit))}`,
+    ),
+  matchCatalogThread: (threadId: string, sourceId: string, autoApproveExact = true) =>
+    request<CatalogMatchResult>(`/api/v1/metadata/catalog/threads/${threadId}/match`, {
+      method: 'POST',
+      body: JSON.stringify({ source_id: sourceId, auto_approve_exact: autoApproveExact }),
+    }),
+  listCatalogMatches: (threadId: string, sourceId: string) =>
+    request<{ matches: CatalogMatch[] }>(
+      `/api/v1/metadata/catalog/threads/${threadId}/matches?source_id=${encodeURIComponent(sourceId)}`,
+    ),
+  setCatalogMatchApproval: (matchId: string, isApproved: boolean) =>
+    request<{ is_approved: boolean }>(`/api/v1/metadata/catalog/matches/${matchId}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ is_approved: isApproved }),
+    }),
 
   // US Regions & State-Based Local TV Programming
   listRegions: () => request<{ regions: RegionOption[] }>('/api/v1/regions'),
@@ -1039,4 +1090,11 @@ export const api = {
     request<{ stream_url: string; is_hls: boolean; subtitles: SubtitleTrack[] }>(
       `/api/v1/watch/sources/${sourceId}/play/${mediaType}/${encodeURIComponent(itemId)}?ext=${encodeURIComponent(ext)}`,
     ),
+  listWatchCatalogThreadItems: (threadId: string, sourceId: string, mediaType?: 'movie' | 'series', limit = 250) => {
+    const sp = new URLSearchParams({ source_id: sourceId, limit: String(limit) });
+    if (mediaType) sp.set('media_type', mediaType);
+    return request<{ items: CatalogPlaybackItem[] }>(
+      `/api/v1/watch/catalog-threads/${threadId}/items?${sp.toString()}`,
+    );
+  },
 };

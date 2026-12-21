@@ -1,11 +1,11 @@
 package api
 
 import (
-	"net"
 	"net/http"
-	"strings"
 	"sync"
 	"time"
+
+	"github.com/streamforge/backend/internal/clientip"
 )
 
 // slidingRateLimiter tracks per-key request/failure counts in a sliding window.
@@ -100,19 +100,9 @@ func (ns *nonceStore) Consume(nonce string, ttl time.Duration) bool {
 	return true
 }
 
-func clientIPFromRequest(r *http.Request) string {
-	if xff := strings.TrimSpace(r.Header.Get("X-Forwarded-For")); xff != "" {
-		parts := strings.Split(xff, ",")
-		if ip := strings.TrimSpace(parts[0]); ip != "" {
-			return ip
-		}
+func clientIPFromRequest(r *http.Request, resolver *clientip.Resolver) string {
+	if resolver == nil {
+		resolver = clientip.NewDefaultResolver()
 	}
-	if xri := strings.TrimSpace(r.Header.Get("X-Real-IP")); xri != "" {
-		return xri
-	}
-	host, _, err := net.SplitHostPort(strings.TrimSpace(r.RemoteAddr))
-	if err == nil && host != "" {
-		return host
-	}
-	return r.RemoteAddr
+	return resolver.ClientIP(r)
 }

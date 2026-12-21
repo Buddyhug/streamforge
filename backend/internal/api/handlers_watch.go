@@ -35,6 +35,16 @@ func (s *Server) handleWatchCatalog(w http.ResponseWriter, r *http.Request) {
 
 	layouts := make([]watchLayout, 0)
 	sources := make([]watchSource, 0)
+	catalogThreads := make([]metadata.CatalogThread, 0)
+	if s.metadataSvc != nil {
+		if listed, err := s.metadataSvc.ListCatalogThreads(ctx); err == nil {
+			for _, thread := range listed {
+				if thread.IsEnabled {
+					catalogThreads = append(catalogThreads, thread)
+				}
+			}
+		}
+	}
 
 	if claims != nil && claims.Role == "admin" {
 		if rows, err := s.pool.Query(ctx, `
@@ -98,9 +108,50 @@ func (s *Server) handleWatchCatalog(w http.ResponseWriter, r *http.Request) {
 	}
 
 	writeJSON(w, http.StatusOK, map[string]any{
-		"layouts":     layouts,
-		"vod_sources": sources,
+		"layouts":         layouts,
+		"vod_sources":     sources,
+		"catalog_threads": catalogThreads,
 	})
+}
+
+// handleWatchCatalogThreadItems returns only operator-approved curated items
+// for a source the signed-in viewer is allowed to use.
+func (s *Server) handleWatchCatalogThreadItems(w http.ResponseWriter, r *http.Request) {
+	if s.metadataSvc == nil {
+		writeJSON(w, http.StatusOK, map[string]any{"items": []any{}})
+		return
+	}
+	threadID, err := uuid.Parse(chi.URLParam(r, "threadId"))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_id", "invalid catalog thread id")
+		return
+	}
+	sourceID, err := uuid.Parse(strings.TrimSpace(r.URL.Query().Get("source_id")))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_id", "source_id is required")
+		return
+	}
+	if _, _, _, ok := s.loadXCSourceCredsForWatch(r, sourceID); !ok {
+		writeError(w, http.StatusForbidden, "forbidden", "source unavailable for this user")
+		return
+	}
+	limit := 250
+	if raw := strings.TrimSpace(r.URL.Query().Get("limit")); raw != "" {
+		if parsed, parseErr := strconv.Atoi(raw); parseErr == nil {
+			limit = parsed
+		}
+	}
+	mediaType := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("media_type")))
+	if mediaType != "" && mediaType != "movie" && mediaType != "series" {
+		writeError(w, http.StatusBadRequest, "invalid_media_type", "media_type must be movie or series")
+		return
+	}
+	items, err := s.metadataSvc.ListApprovedCatalogItems(r.Context(), threadID, sourceID, mediaType, limit)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "db_error", "failed to load playable catalog items")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": items})
 }
 
 func (s *Server) loadXCSourceCredsForWatch(r *http.Request, sourceID uuid.UUID) (baseURL, username, password string, ok bool) {

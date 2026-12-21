@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -249,4 +250,267 @@ func (s *Server) handleEnrichSourceVODMetadata(w http.ResponseWriter, r *http.Re
 		"from_cache":     fromCache,
 		"sample":         sample,
 	})
+}
+
+func (s *Server) handleGetCatalogSettings(w http.ResponseWriter, r *http.Request) {
+	if s.metadataSvc == nil {
+		writeError(w, http.StatusServiceUnavailable, "not_configured", "metadata service unavailable")
+		return
+	}
+	settings, err := s.metadataSvc.GetCatalogSettings(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "db_error", "failed to load catalog settings")
+		return
+	}
+	writeJSON(w, http.StatusOK, settings)
+}
+
+func (s *Server) handleUpdateCatalogSettings(w http.ResponseWriter, r *http.Request) {
+	if s.metadataSvc == nil {
+		writeError(w, http.StatusServiceUnavailable, "not_configured", "metadata service unavailable")
+		return
+	}
+	var req metadata.UpdateCatalogSettingsInput
+	if err := decodeJSON(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, "bad_request", "invalid JSON payload")
+		return
+	}
+	settings, err := s.metadataSvc.UpdateCatalogSettings(r.Context(), req)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "validation_error", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, settings)
+}
+
+func (s *Server) handleListCatalogThreads(w http.ResponseWriter, r *http.Request) {
+	if s.metadataSvc == nil {
+		writeJSON(w, http.StatusOK, map[string]any{"threads": []any{}})
+		return
+	}
+	threads, err := s.metadataSvc.ListCatalogThreads(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "db_error", "failed to load catalog threads")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"threads": threads})
+}
+
+func (s *Server) handleCreateCatalogThread(w http.ResponseWriter, r *http.Request) {
+	if s.metadataSvc == nil {
+		writeError(w, http.StatusServiceUnavailable, "not_configured", "metadata service unavailable")
+		return
+	}
+	var req metadata.CreateCatalogThreadInput
+	if err := decodeJSON(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, "bad_request", "invalid JSON payload")
+		return
+	}
+	thread, err := s.metadataSvc.CreateCatalogThread(r.Context(), req)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "validation_error", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusCreated, thread)
+}
+
+func (s *Server) handleDeleteCatalogThread(w http.ResponseWriter, r *http.Request) {
+	if s.metadataSvc == nil {
+		writeError(w, http.StatusServiceUnavailable, "not_configured", "metadata service unavailable")
+		return
+	}
+	threadID, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_id", "invalid catalog thread id")
+		return
+	}
+	if err := s.metadataSvc.DeleteCatalogThread(r.Context(), threadID); err != nil {
+		if strings.Contains(err.Error(), "cannot be deleted") {
+			writeError(w, http.StatusConflict, "system_thread", err.Error())
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "db_error", "failed to delete catalog thread")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"deleted": true})
+}
+
+func (s *Server) handleSyncCatalogThread(w http.ResponseWriter, r *http.Request) {
+	if s.metadataSvc == nil {
+		writeError(w, http.StatusServiceUnavailable, "not_configured", "metadata service unavailable")
+		return
+	}
+	threadID, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_id", "invalid catalog thread id")
+		return
+	}
+	result, err := s.metadataSvc.SyncCatalogThread(r.Context(), threadID)
+	if err != nil {
+		writeError(w, http.StatusBadGateway, "sync_failed", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, result)
+}
+
+func (s *Server) handleListCatalogThreadItems(w http.ResponseWriter, r *http.Request) {
+	if s.metadataSvc == nil {
+		writeJSON(w, http.StatusOK, map[string]any{"items": []any{}})
+		return
+	}
+	threadID, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_id", "invalid catalog thread id")
+		return
+	}
+	limit := 50
+	if raw := strings.TrimSpace(r.URL.Query().Get("limit")); raw != "" {
+		if parsed, parseErr := strconv.Atoi(raw); parseErr == nil {
+			limit = parsed
+		}
+	}
+	items, err := s.metadataSvc.ListCatalogThreadItems(r.Context(), threadID, limit)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "db_error", "failed to load catalog thread items")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": items})
+}
+
+// handleMatchCatalogThread snapshots the selected XC catalog into the safe
+// matching cache and links approved curated items to upstream IDs. It never
+// stores credentials or direct stream URLs.
+func (s *Server) handleMatchCatalogThread(w http.ResponseWriter, r *http.Request) {
+	if s.metadataSvc == nil {
+		writeError(w, http.StatusServiceUnavailable, "not_configured", "metadata service unavailable")
+		return
+	}
+	threadID, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_id", "invalid catalog thread id")
+		return
+	}
+	var req struct {
+		SourceID         uuid.UUID `json:"source_id"`
+		AutoApproveExact *bool     `json:"auto_approve_exact"`
+	}
+	if err := decodeJSON(r, &req); err != nil || req.SourceID == uuid.Nil {
+		writeError(w, http.StatusBadRequest, "bad_request", "source_id is required")
+		return
+	}
+	autoApproveExact := true
+	if req.AutoApproveExact != nil {
+		autoApproveExact = *req.AutoApproveExact
+	}
+	thread, err := s.metadataSvc.GetCatalogThread(r.Context(), threadID)
+	if err != nil {
+		writeError(w, http.StatusNotFound, "not_found", "catalog thread not found")
+		return
+	}
+	baseURL, username, password, ok := s.loadXCSourceCredsForWatch(r, req.SourceID)
+	if !ok {
+		writeError(w, http.StatusForbidden, "forbidden", "source unavailable for this user")
+		return
+	}
+
+	mediaTypes := []string{thread.MediaType}
+	if thread.MediaType == "mixed" {
+		mediaTypes = []string{"movie", "series"}
+	}
+	sourceItems := make([]metadata.CatalogSourceItemInput, 0)
+	for _, mediaType := range mediaTypes {
+		items, fetchErr := fetchXCSourceCatalogForMatching(r, baseURL, username, password, mediaType)
+		if fetchErr != nil {
+			writeError(w, http.StatusBadGateway, "upstream_error", fetchErr.Error())
+			return
+		}
+		sourceItems = append(sourceItems, items...)
+	}
+	result, err := s.metadataSvc.MatchCatalogThread(r.Context(), threadID, req.SourceID, sourceItems, autoApproveExact)
+	if err != nil {
+		writeError(w, http.StatusBadGateway, "match_failed", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, result)
+}
+
+func fetchXCSourceCatalogForMatching(r *http.Request, baseURL, username, password, mediaType string) ([]metadata.CatalogSourceItemInput, error) {
+	action := "get_vod_streams"
+	if mediaType == "series" {
+		action = "get_series"
+	}
+	params := url.Values{}
+	params.Set("username", username)
+	params.Set("password", password)
+	params.Set("action", action)
+	request, err := http.NewRequestWithContext(r.Context(), http.MethodGet, strings.TrimRight(baseURL, "/")+"/player_api.php?"+params.Encode(), nil)
+	if err != nil {
+		return nil, errors.New("invalid XC source URL")
+	}
+	request.Header.Set("User-Agent", "TiviMate/4.7.0")
+	client := &http.Client{Timeout: 30 * time.Second}
+	response, err := client.Do(request)
+	if err != nil {
+		return nil, errors.New("failed to fetch XC catalog")
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("XC catalog returned HTTP %d", response.StatusCode)
+	}
+	raw, err := io.ReadAll(io.LimitReader(response.Body, 25<<20))
+	if err != nil {
+		return nil, errors.New("failed to read XC catalog")
+	}
+	items, err := metadata.ParseXCSourceCatalogPayload(raw, mediaType)
+	if err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+func (s *Server) handleListCatalogMatches(w http.ResponseWriter, r *http.Request) {
+	if s.metadataSvc == nil {
+		writeJSON(w, http.StatusOK, map[string]any{"matches": []any{}})
+		return
+	}
+	threadID, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_id", "invalid catalog thread id")
+		return
+	}
+	sourceID, err := uuid.Parse(strings.TrimSpace(r.URL.Query().Get("source_id")))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_id", "source_id is required")
+		return
+	}
+	matches, err := s.metadataSvc.ListCatalogMatches(r.Context(), threadID, sourceID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "db_error", "failed to load catalog matches")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"matches": matches})
+}
+
+func (s *Server) handleSetCatalogMatchApproval(w http.ResponseWriter, r *http.Request) {
+	if s.metadataSvc == nil {
+		writeError(w, http.StatusServiceUnavailable, "not_configured", "metadata service unavailable")
+		return
+	}
+	matchID, err := uuid.Parse(chi.URLParam(r, "matchId"))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_id", "invalid catalog match id")
+		return
+	}
+	var req struct {
+		IsApproved bool `json:"is_approved"`
+	}
+	if err := decodeJSON(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, "bad_request", "invalid JSON payload")
+		return
+	}
+	if err := s.metadataSvc.SetCatalogMatchApproval(r.Context(), matchID, req.IsApproved); err != nil {
+		writeError(w, http.StatusNotFound, "not_found", "catalog match not found")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"is_approved": req.IsApproved})
 }

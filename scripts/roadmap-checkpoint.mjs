@@ -10,15 +10,20 @@ const items = [...roadmap.matchAll(/^- \[([ xX])\] \*\*(?:Phase \d+ )?([^:*]+?)(
 const completed = items.filter(([, state]) => state.toLowerCase() === 'x').length;
 const total = items.length;
 const current = items.find(([, state]) => state.toLowerCase() !== 'x');
-const phaseLines = [...roadmap.matchAll(/^## (Phase \d+:[^\n]+)/gm)].map((match) => match[1]);
-const completedPhases = phaseLines.filter((phase) => {
-  const section = roadmap.slice(roadmap.indexOf(`## ${phase}`), roadmap.indexOf(`## ${phase}`) + 4000);
+const phaseMatches = [...roadmap.matchAll(/^## (Phase \d+:[^\n]+)/gm)];
+const phaseLines = phaseMatches.map((match) => match[1]);
+const completedPhases = phaseMatches.filter((match, index) => {
+  const sectionStart = match.index + match[0].length;
+  const sectionEnd = phaseMatches[index + 1]?.index ?? roadmap.length;
+  const section = roadmap.slice(sectionStart, sectionEnd);
   return !/^- \[ \]/m.test(section);
 }).length;
+const phaseNumbers = phaseLines.map((phase) => Number(phase.match(/^Phase (\d+)/)?.[1] ?? 0));
+const lastPhase = Math.max(...phaseNumbers, 0);
 
 console.log(`StreamForge roadmap: ${completed}/${total} checkpoints complete (${Math.round((completed / total) * 100)}%)`);
 console.log(`Phases complete: ${completedPhases}/${phaseLines.length}`);
-console.log(`Implementation status: ${current ? `next — ${current[2].trim()}` : 'complete through Phase 5'}`);
+console.log(`Implementation status: ${current ? `next — ${current[2].trim()}` : `complete through Phase ${lastPhase}`}`);
 console.log('UI overhaul: shipped in main / v1.0.0');
 
 if (process.argv.includes('--verify')) {

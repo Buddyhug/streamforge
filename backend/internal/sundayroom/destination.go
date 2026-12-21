@@ -19,7 +19,7 @@ type Destination struct {
 // or private targets before any network client is constructed.
 func ValidateEndpoint(raw string) error {
 	u, err := url.Parse(strings.TrimSpace(raw))
-	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil {
+	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
 		return fmt.Errorf("destination endpoint must be an HTTPS URL without user info")
 	}
 	host := u.Hostname()

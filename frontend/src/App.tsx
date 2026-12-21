@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useState } from 'react';
+import { Component, lazy, Suspense, useEffect, useState, type ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import {
   Activity,
@@ -24,21 +24,102 @@ import {
 import { api, getStoredToken, setStoredToken } from './api/client';
 import type { UserInfo } from './types/api';
 import { LoginPage } from './pages/LoginPage';
-const DashboardPage = lazy(() => import('./pages/DashboardPage').then((m) => ({ default: m.DashboardPage })));
-const SourcesPage = lazy(() => import('./pages/SourcesPage').then((m) => ({ default: m.SourcesPage })));
-const EPGPage = lazy(() => import('./pages/EPGPage').then((m) => ({ default: m.EPGPage })));
-const LayoutsPage = lazy(() => import('./pages/LayoutsPage').then((m) => ({ default: m.LayoutsPage })));
-const GuidePage = lazy(() => import('./pages/GuidePage').then((m) => ({ default: m.GuidePage })));
-const UsersPage = lazy(() => import('./pages/UsersPage').then((m) => ({ default: m.UsersPage })));
-const CloudSyncPage = lazy(() => import('./pages/CloudSyncPage').then((m) => ({ default: m.CloudSyncPage })));
-const AlertsPage = lazy(() => import('./pages/AlertsPage').then((m) => ({ default: m.AlertsPage })));
-const SundayRoomPage = lazy(() => import('./pages/SundayRoomPage').then((m) => ({ default: m.SundayRoomPage })));
-const SettingsBackupsPage = lazy(() => import('./pages/SettingsBackupsPage').then((m) => ({ default: m.SettingsBackupsPage })));
-const SubtitlesPage = lazy(() => import('./pages/SubtitlesPage').then((m) => ({ default: m.SubtitlesPage })));
-const MetadataPage = lazy(() => import('./pages/MetadataPage').then((m) => ({ default: m.MetadataPage })));
-const WatchPortalPage = lazy(() => import('./pages/WatchPortalPage').then((m) => ({ default: m.WatchPortalPage })));
-const AEDPage = lazy(() => import('./pages/AEDPage').then((m) => ({ default: m.AEDPage })));
-const AIEPGPage = lazy(() => import('./pages/AIEPGPage').then((m) => ({ default: m.AIEPGPage })));
+
+const CHUNK_RELOAD_KEY = 'streamforge_chunk_reload_attempted';
+
+function isDynamicImportFailure(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error);
+  return /dynamically imported module|loading chunk|failed to fetch/i.test(message);
+}
+
+function hasChunkReloadAttempted(): boolean {
+  try {
+    return Boolean(sessionStorage.getItem(CHUNK_RELOAD_KEY));
+  } catch {
+    return false;
+  }
+}
+
+function markChunkReloadAttempted(): void {
+  try {
+    sessionStorage.setItem(CHUNK_RELOAD_KEY, '1');
+  } catch {
+    // A restricted browser storage policy should not prevent the error screen.
+  }
+}
+
+function clearChunkReloadAttempt(): void {
+  try {
+    sessionStorage.removeItem(CHUNK_RELOAD_KEY);
+  } catch {
+    // A restricted browser storage policy should not affect normal loading.
+  }
+}
+
+type LazyRouteLoader = Parameters<typeof lazy>[0];
+
+function lazyRoute(loader: LazyRouteLoader) {
+  return lazy(async () => {
+    try {
+      const module = await loader();
+      clearChunkReloadAttempt();
+      return module;
+    } catch (error) {
+      if (isDynamicImportFailure(error) && !hasChunkReloadAttempted()) {
+        markChunkReloadAttempted();
+        window.location.reload();
+      }
+      throw error;
+    }
+  });
+}
+
+const DashboardPage = lazyRoute(() => import('./pages/DashboardPage').then((m) => ({ default: m.DashboardPage })));
+const SourcesPage = lazyRoute(() => import('./pages/SourcesPage').then((m) => ({ default: m.SourcesPage })));
+const EPGPage = lazyRoute(() => import('./pages/EPGPage').then((m) => ({ default: m.EPGPage })));
+const LayoutsPage = lazyRoute(() => import('./pages/LayoutsPage').then((m) => ({ default: m.LayoutsPage })));
+const GuidePage = lazyRoute(() => import('./pages/GuidePage').then((m) => ({ default: m.GuidePage })));
+const UsersPage = lazyRoute(() => import('./pages/UsersPage').then((m) => ({ default: m.UsersPage })));
+const CloudSyncPage = lazyRoute(() => import('./pages/CloudSyncPage').then((m) => ({ default: m.CloudSyncPage })));
+const AlertsPage = lazyRoute(() => import('./pages/AlertsPage').then((m) => ({ default: m.AlertsPage })));
+const SundayRoomPage = lazyRoute(() => import('./pages/SundayRoomPage').then((m) => ({ default: m.SundayRoomPage })));
+const SettingsBackupsPage = lazyRoute(() => import('./pages/SettingsBackupsPage').then((m) => ({ default: m.SettingsBackupsPage })));
+const SubtitlesPage = lazyRoute(() => import('./pages/SubtitlesPage').then((m) => ({ default: m.SubtitlesPage })));
+const MetadataPage = lazyRoute(() => import('./pages/MetadataPage').then((m) => ({ default: m.MetadataPage })));
+const WatchPortalPage = lazyRoute(() => import('./pages/WatchPortalPage').then((m) => ({ default: m.WatchPortalPage })));
+const AEDPage = lazyRoute(() => import('./pages/AEDPage').then((m) => ({ default: m.AEDPage })));
+const AIEPGPage = lazyRoute(() => import('./pages/AIEPGPage').then((m) => ({ default: m.AIEPGPage })));
+
+class WorkspaceErrorBoundary extends Component<{ children: ReactNode }, { error: Error | null }> {
+  state: { error: Error | null } = { error: null };
+
+  static getDerivedStateFromError(error: Error): { error: Error } {
+    return { error };
+  }
+
+  render() {
+    if (this.state.error) {
+      return (
+        <div className="flex min-h-64 items-center justify-center p-8">
+          <div className="max-w-md rounded-2xl border border-amber-400/20 bg-amber-400/[.06] p-6 text-center">
+            <div className="text-sm font-semibold text-amber-200">Workspace could not load</div>
+            <p className="mt-2 text-sm leading-6 text-slate-400">
+              If this happened just after an update, reload StreamForge to pick up the latest workspace files and try again.
+            </p>
+            <button
+              type="button"
+              onClick={() => window.location.reload()}
+              className="mt-5 rounded-lg bg-indigo-500 px-4 py-2 text-sm font-semibold text-white transition hover:bg-indigo-400"
+            >
+              Reload workspace
+            </button>
+          </div>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
 
 type Tab = 'dashboard' | 'watch' | 'layouts' | 'guide' | 'sources' | 'epg' | 'metadata' | 'subtitles' | 'ai' | 'aed' | 'cloud' | 'alerts' | 'sundayroom' | 'backups' | 'users';
 
@@ -267,12 +348,13 @@ export function App() {
           </div>
         </header>}
         <div className={currentTab === 'watch' && cinemaMode ? '' : 'p-4 sm:p-8'}>
+        <WorkspaceErrorBoundary>
         <Suspense fallback={<div className="flex min-h-48 items-center justify-center text-sm text-slate-400">Loading workspace…</div>}>
         {currentTab === 'dashboard' && (
           <DashboardPage
             user={user}
             onUserUpdated={setUser}
-            onNavigate={(nextTab) => navigateTo(nextTab)}
+            onNavigate={(nextTab: Tab) => navigateTo(nextTab)}
           />
         )}
         {currentTab === 'watch' && (
@@ -295,6 +377,7 @@ export function App() {
         {currentTab === 'backups' && <SettingsBackupsPage />}
         {currentTab === 'users' && <UsersPage />}
         </Suspense>
+        </WorkspaceErrorBoundary>
         </div>
       </main>
     </div>

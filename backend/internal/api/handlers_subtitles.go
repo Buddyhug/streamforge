@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -111,19 +112,35 @@ func (s *Server) handleUploadSubtitle(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusServiceUnavailable, "not_configured", "subtitle service unavailable")
 		return
 	}
-	if err := r.ParseMultipartForm(8 << 20); err != nil {
+	limitRequestBody(w, r, maxSubtitleRequestBytes)
+	defer cleanupMultipartForm(r)
+	if err := r.ParseMultipartForm(maxSubtitleBytes + (1 << 20)); err != nil {
+		if isPayloadTooLarge(err) {
+			writePayloadTooLarge(w, "subtitle upload request must be 8 MB or smaller")
+			return
+		}
 		writeError(w, http.StatusBadRequest, "bad_request", "expected multipart form with subtitle file")
 		return
 	}
-	file, _, err := r.FormFile("file")
+	file, header, err := r.FormFile("file")
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "validation_error", "file field (.srt or .vtt) is required")
 		return
 	}
 	defer file.Close()
 
-	rawBytes, err := io.ReadAll(io.LimitReader(file, 5<<20))
+	ext := strings.ToLower(filepath.Ext(header.Filename))
+	if ext != ".srt" && ext != ".vtt" {
+		writeError(w, http.StatusBadRequest, "validation_error", "subtitle file must use .srt or .vtt extension")
+		return
+	}
+
+	rawBytes, err := readAtMost(file, maxSubtitleBytes)
 	if err != nil {
+		if isPayloadTooLarge(err) {
+			writePayloadTooLarge(w, "subtitle file must be 5 MB or smaller")
+			return
+		}
 		writeError(w, http.StatusBadRequest, "io_error", "failed to read subtitle file")
 		return
 	}
@@ -279,14 +296,14 @@ func (s *Server) handleServeSubtitleHLS(w http.ResponseWriter, r *http.Request) 
 // ============================================================================
 
 type vodMovieItemDTO struct {
-	StreamID       string                  `json:"stream_id"`
-	Name           string                  `json:"name"`
-	CategoryID     string                  `json:"category_id"`
-	StreamIcon     string                  `json:"stream_icon"`
-	Rating         string                  `json:"rating"`
-	ContainerExt   string                  `json:"container_extension"`
-	Parsed         subtitles.ParsedMedia   `json:"parsed"`
-	Subtitles      []subtitles.SubtitleDTO `json:"subtitles"`
+	StreamID     string                  `json:"stream_id"`
+	Name         string                  `json:"name"`
+	CategoryID   string                  `json:"category_id"`
+	StreamIcon   string                  `json:"stream_icon"`
+	Rating       string                  `json:"rating"`
+	ContainerExt string                  `json:"container_extension"`
+	Parsed       subtitles.ParsedMedia   `json:"parsed"`
+	Subtitles    []subtitles.SubtitleDTO `json:"subtitles"`
 }
 
 func (s *Server) handleListSourceVOD(w http.ResponseWriter, r *http.Request) {

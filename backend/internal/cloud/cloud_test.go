@@ -56,6 +56,7 @@ func TestDropboxUploadAndStaticLink(t *testing.T) {
 	})
 	svc.DropboxAPIBaseURL = apiSrv.URL
 	svc.DropboxContentBaseURL = contentSrv.URL
+	svc.SetHTTPClientForTests(apiSrv.Client())
 
 	// Test refresh token flow.
 	toks, err := svc.RefreshToken(context.Background(), "dropbox", "ref-123")
@@ -109,6 +110,7 @@ func TestGoogleDriveCreateAndPatchInPlace(t *testing.T) {
 	svc.GoogleTokenURL = srv.URL + "/token"
 	svc.GoogleAPIBaseURL = srv.URL + "/drive"
 	svc.GoogleUploadBaseURL = srv.URL + "/upload"
+	svc.SetHTTPClientForTests(srv.Client())
 
 	toks, err := svc.RefreshToken(context.Background(), "google_drive", "g-ref")
 	if err != nil || toks.AccessToken != "fresh-goog-token" {

@@ -104,6 +104,15 @@ func (s *Server) handleLayoutGuide(w http.ResponseWriter, r *http.Request) {
 
 	langCode := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("lang")))
 	langOpt, hasLang := lookupLanguage(langCode)
+	page := 1
+	if n, err := strconv.Atoi(r.URL.Query().Get("page")); err == nil && n > 0 && n <= 100000 {
+		page = n
+	}
+	pageSize := 250
+	if n, err := strconv.Atoi(r.URL.Query().Get("limit")); err == nil && n > 0 && n <= 250 {
+		pageSize = n
+	}
+	search := strings.TrimSpace(r.URL.Query().Get("q"))
 
 	ctx := r.Context()
 
@@ -149,7 +158,7 @@ func (s *Server) handleLayoutGuide(w http.ResponseWriter, r *http.Request) {
 		groups = append(groups, g)
 	}
 
-	// Load visible channels (limit to 250 for smooth interactive grid rendering)
+	// Fetch one extra row to indicate whether another page exists.
 	chRows, err := s.pool.Query(ctx, `
 		SELECT
 			lc.id,
@@ -184,9 +193,15 @@ func (s *Server) handleLayoutGuide(w http.ResponseWriter, r *http.Request) {
 		      OR LOWER(COALESCE(ec.xmltv_id, pc.tvg_id, '')) ~ $6
 		      OR LOWER(lc.custom_name || ' ' || lg.name || ' ' || pc.raw_name) ~ $7
 		  )
-		ORDER BY lg.sort_order ASC, lc.sort_order ASC, lc.channel_number ASC NULLS LAST, lc.xc_stream_id ASC
-		LIMIT 250
-	`, layoutID, groupFilter, hasLang, langOpt.Code, langOpt.Countries, langOpt.IDSuffix, langOpt.TagRegex)
+		  AND ($8 = '' OR POSITION(LOWER($8) IN LOWER(lc.custom_name || ' ' || lg.name || ' ' || pc.raw_name)) > 0
+		       OR EXISTS (SELECT 1 FROM epg_programmes p
+		           WHERE p.epg_channel_id IN (lc.epg_channel_id, lc.fallback_epg_channel_id)
+		             AND p.start_time + lc.epg_time_offset_min * INTERVAL '1 minute' <= NOW()
+		             AND p.stop_time + lc.epg_time_offset_min * INTERVAL '1 minute' > NOW()
+		             AND POSITION(LOWER($8) IN LOWER(p.title)) > 0))
+		ORDER BY lg.sort_order ASC, lc.sort_order ASC, lc.channel_number ASC NULLS LAST, lc.xc_stream_id ASC, lc.id ASC
+		LIMIT $9 OFFSET $10
+	`, layoutID, groupFilter, hasLang, langOpt.Code, langOpt.Countries, langOpt.IDSuffix, langOpt.TagRegex, search, pageSize+1, (page-1)*pageSize)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "db_error", "failed to load guide channels")
 		return
@@ -197,8 +212,13 @@ func (s *Server) handleLayoutGuide(w http.ResponseWriter, r *http.Request) {
 	epgIDSet := make(map[uuid.UUID]struct{})
 	minOffset := 0
 	maxOffset := 0
+	hasMore := false
 
 	for chRows.Next() {
+		if len(channels) == pageSize {
+			hasMore = true
+			break
+		}
 		var ch guideChannelDTO
 		var catchupRaw []byte
 		var srcType string
@@ -265,6 +285,10 @@ func (s *Server) handleLayoutGuide(w http.ResponseWriter, r *http.Request) {
 			maxOffset = ch.EPGTimeOffsetMin
 		}
 		channels = append(channels, ch)
+	}
+	if err := chRows.Err(); err != nil {
+		writeError(w, http.StatusInternalServerError, "db_error", "failed to read guide channels")
+		return
 	}
 
 	now := time.Now().UTC()
@@ -432,5 +456,7 @@ func (s *Server) handleLayoutGuide(w http.ResponseWriter, r *http.Request) {
 		"epg_format_config": fmtCfg,
 		"groups":            groups,
 		"channels":          channels,
+		"page":              page,
+		"has_more":          hasMore,
 	})
 }

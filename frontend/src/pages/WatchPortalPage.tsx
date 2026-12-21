@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import {
   ChevronLeft,
@@ -18,7 +18,7 @@ import {
 } from 'lucide-react';
 import { api } from '../api/client';
 import { loadHls, type HlsInstance } from '../lib/hls';
-import type { GuideChannel, SubtitleTrack, WatchSeriesItem } from '../types/api';
+import type { CatalogPlaybackItem, GuideChannel, SubtitleTrack, WatchSeriesItem } from '../types/api';
 
 interface WatchPortalPageProps {
   cinemaMode: boolean;
@@ -34,6 +34,19 @@ interface ActiveStream {
   isHls: boolean;
   subtitles: SubtitleTrack[];
   channelIndex?: number;
+  channelId?: string;
+}
+
+function CuratedMovieCard({ item, onPlay }: { item: CatalogPlaybackItem; onPlay: () => void }) {
+  return (
+    <button type="button" onClick={onPlay} className="group text-left rounded-xl border border-slate-800 bg-slate-900/70 hover:border-indigo-500/60 overflow-hidden transition flex flex-col">
+      <div className="relative aspect-[2/3] w-full bg-slate-950 overflow-hidden">
+        {item.poster_url ? <img src={item.poster_url} alt={item.title} loading="lazy" className="w-full h-full object-cover group-hover:scale-105 transition duration-300" /> : <div className="w-full h-full flex items-center justify-center text-slate-700"><Film className="w-10 h-10" /></div>}
+        <div className="absolute inset-0 bg-black/50 opacity-0 group-hover:opacity-100 transition flex items-center justify-center"><div className="h-11 w-11 rounded-full bg-indigo-600 text-white flex items-center justify-center shadow-lg"><Play className="w-5 h-5 fill-current ml-0.5" /></div></div>
+      </div>
+      <div className="p-2.5"><div className="text-xs font-semibold text-white line-clamp-2 leading-snug">{item.title}</div>{item.release_year > 0 && <div className="mt-1 text-[10px] text-slate-500">{item.release_year}</div>}</div>
+    </button>
+  );
 }
 
 export function WatchPortalPage({ cinemaMode, onToggleCinemaMode }: WatchPortalPageProps) {
@@ -42,12 +55,21 @@ export function WatchPortalPage({ cinemaMode, onToggleCinemaMode }: WatchPortalP
   const [selectedSourceId, setSelectedSourceId] = useState('');
   const [selectedGroup, setSelectedGroup] = useState('');
   const [liveSearch, setLiveSearch] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
+  const [livePage, setLivePage] = useState(1);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => setDebouncedSearch(liveSearch.trim()), 300);
+    return () => window.clearTimeout(timer);
+  }, [liveSearch]);
 
   // VOD Movies & Series state
   const [movieCategory, setMovieCategory] = useState('');
   const [movieSearch, setMovieSearch] = useState('');
   const [seriesCategory, setSeriesCategory] = useState('');
   const [seriesSearch, setSeriesSearch] = useState('');
+  const [movieThreadID, setMovieThreadID] = useState('');
+  const [seriesThreadID, setSeriesThreadID] = useState('');
   const [activeSeries, setActiveSeries] = useState<WatchSeriesItem | null>(null);
   const [selectedSeasonIdx, setSelectedSeasonIdx] = useState(0);
 
@@ -63,6 +85,9 @@ export function WatchPortalPage({ cinemaMode, onToggleCinemaMode }: WatchPortalP
 
   const layouts = catalogQuery.data?.layouts ?? [];
   const vodSources = catalogQuery.data?.vod_sources ?? [];
+  const catalogThreads = catalogQuery.data?.catalog_threads ?? [];
+  const movieThreads = catalogThreads.filter((thread) => thread.media_type === 'movie' || thread.media_type === 'mixed');
+  const seriesThreads = catalogThreads.filter((thread) => thread.media_type === 'series' || thread.media_type === 'mixed');
 
   useEffect(() => {
     if (!selectedLayoutId && layouts.length > 0) {
@@ -77,8 +102,8 @@ export function WatchPortalPage({ cinemaMode, onToggleCinemaMode }: WatchPortalP
   }, [selectedSourceId, vodSources]);
 
   const guideQuery = useQuery({
-    queryKey: ['watch-live-guide', selectedLayoutId],
-    queryFn: () => api.getLayoutGuide(selectedLayoutId, { hours: 4 }),
+    queryKey: ['watch-live-guide', selectedLayoutId, selectedGroup, debouncedSearch, livePage],
+    queryFn: () => api.getLayoutGuide(selectedLayoutId, { hours: 4, groupId: selectedGroup || undefined, q: debouncedSearch, page: livePage, limit: 120 }),
     enabled: section === 'live' && Boolean(selectedLayoutId),
     refetchInterval: 60000,
   });
@@ -115,30 +140,20 @@ export function WatchPortalPage({ cinemaMode, onToggleCinemaMode }: WatchPortalP
     enabled: Boolean(selectedSourceId && activeSeries),
   });
 
-  const liveChannels = useMemo(() => {
-    const all = guideQuery.data?.channels ?? [];
-    const q = liveSearch.trim().toLowerCase();
-    return all.filter((ch) => {
-      if (selectedGroup && ch.group_name !== selectedGroup) return false;
-      if (
-        q &&
-        !ch.custom_name.toLowerCase().includes(q) &&
-        !ch.group_name.toLowerCase().includes(q) &&
-        !ch.programmes.some((p) => p.title.toLowerCase().includes(q))
-      ) {
-        return false;
-      }
-      return true;
-    });
-  }, [guideQuery.data?.channels, selectedGroup, liveSearch]);
+  const curatedMoviesQuery = useQuery({
+    queryKey: ['watch-curated-movies', movieThreadID, selectedSourceId],
+    queryFn: () => api.listWatchCatalogThreadItems(movieThreadID, selectedSourceId, 'movie'),
+    enabled: section === 'movies' && Boolean(movieThreadID && selectedSourceId),
+  });
 
-  const liveGroups = useMemo(() => {
-    const set = new Set<string>();
-    for (const ch of guideQuery.data?.channels ?? []) {
-      if (ch.group_name) set.add(ch.group_name);
-    }
-    return Array.from(set);
-  }, [guideQuery.data?.channels]);
+  const curatedSeriesQuery = useQuery({
+    queryKey: ['watch-curated-series', seriesThreadID, selectedSourceId],
+    queryFn: () => api.listWatchCatalogThreadItems(seriesThreadID, selectedSourceId, 'series'),
+    enabled: section === 'series' && Boolean(seriesThreadID && selectedSourceId),
+  });
+
+  const liveChannels = guideQuery.data?.channels ?? [];
+  const liveGroups = guideQuery.data?.groups ?? [];
 
   const playChannelMut = useMutation({
     mutationFn: async (opts: { ch: GuideChannel; idx: number }) => {
@@ -158,6 +173,7 @@ export function WatchPortalPage({ cinemaMode, onToggleCinemaMode }: WatchPortalP
         isHls: res.is_hls,
         subtitles: [],
         channelIndex: idx,
+        channelId: ch.id,
       });
     },
     onError: (err) => setPlayerErr((err as Error).message),
@@ -233,8 +249,9 @@ export function WatchPortalPage({ cinemaMode, onToggleCinemaMode }: WatchPortalP
   }, [activeStream]);
 
   const zapChannel = (delta: number) => {
-    if (activeStream?.channelIndex == null || liveChannels.length === 0) return;
-    const nextIdx = (activeStream.channelIndex + delta + liveChannels.length) % liveChannels.length;
+    const currentIdx = liveChannels.findIndex((channel) => channel.id === activeStream?.channelId);
+    if (currentIdx < 0 || liveChannels.length === 0) return;
+    const nextIdx = (currentIdx + delta + liveChannels.length) % liveChannels.length;
     playChannelMut.mutate({ ch: liveChannels[nextIdx], idx: nextIdx });
   };
 
@@ -286,6 +303,7 @@ export function WatchPortalPage({ cinemaMode, onToggleCinemaMode }: WatchPortalP
               onChange={(e) => {
                 setSelectedLayoutId(e.target.value);
                 setSelectedGroup('');
+                setLivePage(1);
               }}
               className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs text-white"
             >
@@ -337,7 +355,7 @@ export function WatchPortalPage({ cinemaMode, onToggleCinemaMode }: WatchPortalP
               )}
             </div>
             <div className="flex items-center gap-2 shrink-0">
-              {activeStream.channelIndex != null && (
+              {activeStream.channelId && liveChannels.some((channel) => channel.id === activeStream.channelId) && (
                 <>
                   <button
                     type="button"
@@ -411,7 +429,7 @@ export function WatchPortalPage({ cinemaMode, onToggleCinemaMode }: WatchPortalP
               <input
                 type="text"
                 value={liveSearch}
-                onChange={(e) => setLiveSearch(e.target.value)}
+                onChange={(e) => { setLiveSearch(e.target.value); setLivePage(1); }}
                 placeholder="Search live channels or what's on now..."
                 className="w-full rounded-lg border border-slate-700 bg-slate-900 pl-8 pr-3 py-1.5 text-xs text-white focus:border-indigo-500 focus:outline-none"
               />
@@ -420,27 +438,27 @@ export function WatchPortalPage({ cinemaMode, onToggleCinemaMode }: WatchPortalP
             <div className="flex flex-wrap gap-1.5">
               <button
                 type="button"
-                onClick={() => setSelectedGroup('')}
+                onClick={() => { setSelectedGroup(''); setLivePage(1); }}
                 className={`rounded-full px-3 py-1 text-xs font-medium transition ${
                   selectedGroup === ''
                     ? 'bg-indigo-600 text-white'
                     : 'bg-slate-900 border border-slate-800 text-slate-300 hover:border-slate-700'
                 }`}
               >
-                All ({guideQuery.data?.channels.length ?? 0})
+                All
               </button>
               {liveGroups.map((g) => (
                 <button
-                  key={g}
+                  key={g.id}
                   type="button"
-                  onClick={() => setSelectedGroup(g)}
+                  onClick={() => { setSelectedGroup(g.id); setLivePage(1); }}
                   className={`rounded-full px-3 py-1 text-xs font-medium transition ${
-                    selectedGroup === g
+                    selectedGroup === g.id
                       ? 'bg-indigo-600 text-white'
                       : 'bg-slate-900 border border-slate-800 text-slate-300 hover:border-slate-700'
                   }`}
                 >
-                  {g}
+                  {g.name}
                 </button>
               ))}
             </div>
@@ -453,7 +471,7 @@ export function WatchPortalPage({ cinemaMode, onToggleCinemaMode }: WatchPortalP
             </div>
           ) : (
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3">
-              {liveChannels.slice(0, 120).map((ch, idx) => {
+              {liveChannels.map((ch, idx) => {
                 const nowMs = Date.now();
                 const onNow = ch.programmes.find(
                   (p) => new Date(p.start_time).getTime() <= nowMs && new Date(p.stop_time).getTime() > nowMs,
@@ -511,6 +529,13 @@ export function WatchPortalPage({ cinemaMode, onToggleCinemaMode }: WatchPortalP
               })}
             </div>
           )}
+          {guideQuery.isError && <p role="alert" className="text-sm text-rose-300">Could not load live channels. Please try again.</p>}
+          {!guideQuery.isLoading && !guideQuery.isError && liveChannels.length === 0 && <p className="text-sm text-slate-400">No channels found.</p>}
+          <div className="flex items-center gap-3 text-sm text-slate-300" aria-label="Live channel pages">
+            <button type="button" disabled={livePage === 1 || guideQuery.isFetching} onClick={() => setLivePage((page) => page - 1)} className="rounded border border-slate-700 px-3 py-1 disabled:opacity-40">Previous</button>
+            <span>Page {livePage} · {liveChannels.length} channels shown</span>
+            <button type="button" disabled={!guideQuery.data?.has_more || guideQuery.isFetching} onClick={() => setLivePage((page) => page + 1)} className="rounded border border-slate-700 px-3 py-1 disabled:opacity-40">Next</button>
+          </div>
         </div>
       )}
 
@@ -531,6 +556,7 @@ export function WatchPortalPage({ cinemaMode, onToggleCinemaMode }: WatchPortalP
             <select
               value={movieCategory}
               onChange={(e) => setMovieCategory(e.target.value)}
+              disabled={Boolean(movieThreadID)}
               className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs text-white"
             >
               <option value="">All Movie Categories</option>
@@ -540,12 +566,32 @@ export function WatchPortalPage({ cinemaMode, onToggleCinemaMode }: WatchPortalP
                 </option>
               ))}
             </select>
+            {movieThreads.length > 0 && (
+              <select
+                value={movieThreadID}
+                onChange={(e) => { setMovieThreadID(e.target.value); setMovieCategory(''); }}
+                className="rounded-lg border border-indigo-500/40 bg-indigo-950/40 px-3 py-1.5 text-xs text-indigo-100"
+              >
+                <option value="">Curated lists…</option>
+                {movieThreads.map((thread) => <option key={thread.id} value={thread.id}>{thread.name}</option>)}
+              </select>
+            )}
             <span className="text-xs text-slate-400">
-              {(moviesQuery.data?.total ?? 0).toLocaleString()} movies available
+              {movieThreadID ? `${(curatedMoviesQuery.data?.items ?? []).length} curated matches` : `${(moviesQuery.data?.total ?? 0).toLocaleString()} movies available`}
             </span>
           </div>
 
-          {moviesQuery.isLoading ? (
+          {movieThreadID ? (
+            curatedMoviesQuery.isLoading ? (
+              <div className="py-12 flex items-center justify-center gap-2 text-xs text-slate-400"><Loader2 className="w-4 h-4 animate-spin" /> Loading curated movies...</div>
+            ) : (
+              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-3.5">
+                {(curatedMoviesQuery.data?.items ?? []).map((item) => (
+                  <CuratedMovieCard key={item.catalog_item_id} item={item} onPlay={() => playVODMut.mutate({ mediaType: 'movie', itemId: item.upstream_id, ext: 'mp4', title: item.title, subtitle: item.release_year ? String(item.release_year) : undefined })} />
+                ))}
+              </div>
+            )
+          ) : moviesQuery.isLoading ? (
             <div className="py-12 flex items-center justify-center gap-2 text-xs text-slate-400">
               <Loader2 className="w-4 h-4 animate-spin" />
               Loading movie catalog...
@@ -621,6 +667,7 @@ export function WatchPortalPage({ cinemaMode, onToggleCinemaMode }: WatchPortalP
             <select
               value={seriesCategory}
               onChange={(e) => setSeriesCategory(e.target.value)}
+              disabled={Boolean(seriesThreadID)}
               className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs text-white"
             >
               <option value="">All Series Categories</option>
@@ -630,8 +677,18 @@ export function WatchPortalPage({ cinemaMode, onToggleCinemaMode }: WatchPortalP
                 </option>
               ))}
             </select>
+            {seriesThreads.length > 0 && (
+              <select
+                value={seriesThreadID}
+                onChange={(e) => { setSeriesThreadID(e.target.value); setSeriesCategory(''); }}
+                className="rounded-lg border border-indigo-500/40 bg-indigo-950/40 px-3 py-1.5 text-xs text-indigo-100"
+              >
+                <option value="">Curated lists…</option>
+                {seriesThreads.map((thread) => <option key={thread.id} value={thread.id}>{thread.name}</option>)}
+              </select>
+            )}
             <span className="text-xs text-slate-400">
-              {(seriesQuery.data?.total ?? 0).toLocaleString()} series available
+              {seriesThreadID ? `${(curatedSeriesQuery.data?.items ?? []).length} curated matches` : `${(seriesQuery.data?.total ?? 0).toLocaleString()} series available`}
             </span>
           </div>
 
@@ -712,7 +769,20 @@ export function WatchPortalPage({ cinemaMode, onToggleCinemaMode }: WatchPortalP
             </div>
           )}
 
-          {seriesQuery.isLoading ? (
+          {seriesThreadID ? (
+            curatedSeriesQuery.isLoading ? (
+              <div className="py-12 flex items-center justify-center gap-2 text-xs text-slate-400"><Loader2 className="w-4 h-4 animate-spin" /> Loading curated shows...</div>
+            ) : (
+              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-3.5">
+                {(curatedSeriesQuery.data?.items ?? []).map((item) => (
+                  <button key={item.catalog_item_id} type="button" onClick={() => { setActiveSeries({ series_id: item.upstream_id, name: item.title, category_id: '', cover: item.poster_url || '', plot: item.overview, year: item.release_year ? String(item.release_year) : undefined }); setSelectedSeasonIdx(0); }} className="group text-left rounded-xl border border-slate-800 bg-slate-900/70 hover:border-indigo-500/60 overflow-hidden transition flex flex-col">
+                    <div className="relative aspect-[2/3] w-full bg-slate-950 overflow-hidden">{item.poster_url ? <img src={item.poster_url} alt={item.title} loading="lazy" className="w-full h-full object-cover group-hover:scale-105 transition duration-300" /> : <div className="w-full h-full flex items-center justify-center text-slate-700"><Clapperboard className="w-10 h-10" /></div>}</div>
+                    <div className="p-2.5"><div className="text-xs font-semibold text-white line-clamp-2 leading-snug">{item.title}</div></div>
+                  </button>
+                ))}
+              </div>
+            )
+          ) : seriesQuery.isLoading ? (
             <div className="py-12 flex items-center justify-center gap-2 text-xs text-slate-400">
               <Loader2 className="w-4 h-4 animate-spin" />
               Loading TV series catalog...

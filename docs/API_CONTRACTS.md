@@ -124,7 +124,18 @@ The XC server must strictly conform to legacy Xtream Codes schemas so third-part
 - `action=get_series_categories`, `get_series`, `get_series_info&series_id={id}`
 - Fetch from user's configured `vod_source_id` upstream XC server, cache in Redis (TTL 15 min), filter by `allowed_vod_cats` / `allowed_series_cats`, and return upstream JSON.
 
-### F. M3U, XMLTV, & Stream Routing
+### F. Curated Catalog Threads
+- `GET /api/v1/metadata/catalog/settings` / `PUT /api/v1/metadata/catalog/settings` — Read or update redacted Trakt credential state; supplied credentials are encrypted at rest.
+- `GET /api/v1/metadata/catalog/threads` / `POST /api/v1/metadata/catalog/threads` — List or create curated movie/show threads backed by a Trakt API path or ChillLink-compatible JSON feed URL.
+- `POST /api/v1/metadata/catalog/threads/{id}/sync` — Fetch and atomically replace a thread's cached items after a successful provider response.
+- `GET /api/v1/metadata/catalog/threads/{id}/items?limit=12` — Read normalized cached items for a thread.
+- `POST /api/v1/metadata/catalog/threads/{id}/match` — Snapshot a selected XC source catalog and match it to the thread by IMDb/TMDB ID, exact title/year, or review-only fuzzy title. The request accepts `{ "source_id": "uuid", "auto_approve_exact": true }`.
+- `GET /api/v1/metadata/catalog/threads/{id}/matches?source_id=uuid` / `PATCH /api/v1/metadata/catalog/matches/{matchId}` — Review and approve or reject source matches. Fuzzy matches are not playable until approved.
+- `GET /api/v1/watch/catalog-threads/{threadId}/items?source_id=uuid&media_type=movie|series` — Viewer-safe list of approved curated items containing only the existing XC media type and upstream ID needed by the playback routes. Credentials and direct stream URLs are never returned.
+- `DELETE /api/v1/metadata/catalog/threads/{id}` — Delete custom threads; built-in system threads cannot be deleted.
+- Curated catalog items remain separate from raw `provider_channels` and XC passthrough data. A failed sync preserves the previous item set.
+
+### G. M3U, XMLTV, & Stream Routing
 - `GET /get.php?username={u}&password={p}&type=m3u_plus&output=ts` → Streams trimmed M3U8.
 - `GET /xmltv.php?username={u}&password={p}` → Streams trimmed XMLTV (supports `Accept-Encoding: gzip`).
 - `GET /live/{u}/{p}/{stream_id}.{ext}` → Validates user, resolves upstream stream URL (with user's upstream credentials), and issues `302 Found` (or proxies stream if `proxy_streams = true`).

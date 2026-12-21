@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"compress/gzip"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"html"
@@ -91,23 +90,25 @@ type MediaMetadata struct {
 
 // IMDbSyncStats reports results from streaming title.ratings.tsv.gz into PostgreSQL.
 type IMDbSyncStats struct {
-	RowsScanned       int64  `json:"rows_scanned"`
-	RowsImported      int64  `json:"rows_imported"`
+	RowsScanned        int64 `json:"rows_scanned"`
+	RowsImported       int64 `json:"rows_imported"`
 	MetadataBackfilled int64 `json:"metadata_backfilled"`
-	MinVotesFilter    int    `json:"min_votes_filter"`
-	DurationMs        int64  `json:"duration_ms"`
+	MinVotesFilter     int   `json:"min_votes_filter"`
+	DurationMs         int64 `json:"duration_ms"`
 }
 
 // Service manages content metadata resolution, caching, and IMDb dataset syncing.
 type Service struct {
-	pool               *pgxpool.Pool
-	cipher             *crypto.Cipher
-	httpClient         *http.Client
-	tmdbBaseURL        string
-	omdbBaseURL        string
-	tvmazeBaseURL      string
-	itunesBaseURL      string
-	imdbRatingsDataURL string
+	pool                 *pgxpool.Pool
+	cipher               *crypto.Cipher
+	httpClient           *http.Client
+	allowPrivateTestURLs bool
+	tmdbBaseURL          string
+	omdbBaseURL          string
+	tvmazeBaseURL        string
+	itunesBaseURL        string
+	imdbRatingsDataURL   string
+	traktBaseURL         string
 }
 
 // NewService constructs a Metadata Enrichment Service.
@@ -115,13 +116,30 @@ func NewService(pool *pgxpool.Pool, cipher *crypto.Cipher) *Service {
 	return &Service{
 		pool:               pool,
 		cipher:             cipher,
-		httpClient:         &http.Client{Timeout: 12 * time.Second},
+		httpClient:         newMetadataHTTPClient(metadataAPIHTTPTimeout, false),
 		tmdbBaseURL:        defaultTMDBBaseURL,
 		omdbBaseURL:        defaultOMDbBaseURL,
 		tvmazeBaseURL:      defaultTVMazeBaseURL,
 		itunesBaseURL:      defaultITunesBaseURL,
 		imdbRatingsDataURL: defaultIMDbRatingsDataURL,
+		traktBaseURL:       defaultTraktBaseURL,
 	}
+}
+
+// SetHTTPClientForTests overrides the guarded outbound client for deterministic
+// integration tests. Production code should always use NewService's client.
+func (s *Service) SetHTTPClientForTests(client *http.Client) {
+	if client != nil {
+		s.httpClient = client
+		s.allowPrivateTestURLs = true
+	}
+}
+
+func (s *Service) newGETRequest(ctx context.Context, rawURL string) (*http.Request, error) {
+	if err := validateMetadataURL(rawURL, s.allowPrivateTestURLs); err != nil {
+		return nil, err
+	}
+	return http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 }
 
 // SetBaseURLs overrides external provider URLs (used in automated unit/integration tests).
@@ -146,9 +164,9 @@ func (s *Service) SetBaseURLs(tmdb, omdb, tvmaze, itunes, imdbDataset string) {
 // GetSettings returns current metadata settings and cache stats.
 func (s *Service) GetSettings(ctx context.Context) (SettingsDTO, error) {
 	var (
-		dto      SettingsDTO
-		tmdbEnc  []byte
-		omdbEnc  []byte
+		dto     SettingsDTO
+		tmdbEnc []byte
+		omdbEnc []byte
 	)
 	err := s.pool.QueryRow(ctx, `
 		SELECT
@@ -328,9 +346,10 @@ func (s *Service) SyncIMDbRatingsDataset(ctx context.Context, minVotes int) (IMD
 	}
 	stats := IMDbSyncStats{MinVotesFilter: minVotes}
 
-	// Allow longer download for ~7MB gzipped TSV
-	dlClient := &http.Client{Timeout: 90 * time.Second}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, s.imdbRatingsDataURL, nil)
+	// Allow longer download for the compressed TSV while keeping the guarded transport.
+	dlClient := *s.httpClient
+	dlClient.Timeout = metadataDatasetHTTPTimeout
+	req, err := s.newGETRequest(ctx, s.imdbRatingsDataURL)
 	if err != nil {
 		return stats, err
 	}
@@ -346,10 +365,11 @@ func (s *Service) SyncIMDbRatingsDataset(ctx context.Context, minVotes int) (IMD
 		return stats, fmt.Errorf("IMDb dataset returned HTTP %d", resp.StatusCode)
 	}
 
-	var reader io.Reader = resp.Body
+	limitedBody := &io.LimitedReader{R: resp.Body, N: metadataDatasetMaxBodyBytes + 1}
+	var reader io.Reader = limitedBody
 	if strings.HasSuffix(strings.ToLower(s.imdbRatingsDataURL), ".gz") ||
 		strings.Contains(strings.ToLower(resp.Header.Get("Content-Type")), "gzip") {
-		gzr, err := gzip.NewReader(resp.Body)
+		gzr, err := gzip.NewReader(limitedBody)
 		if err != nil {
 			return stats, fmt.Errorf("opening gzip stream: %w", err)
 		}
@@ -427,6 +447,9 @@ func (s *Service) SyncIMDbRatingsDataset(ctx context.Context, minVotes int) (IMD
 				return stats, fmt.Errorf("copying IMDb batch: %w", err)
 			}
 		}
+	}
+	if limitedBody.N == 0 {
+		return stats, fmt.Errorf("IMDb dataset exceeds the %d MB limit", metadataDatasetMaxBodyBytes/(1<<20))
 	}
 	if err := scanner.Err(); err != nil {
 		return stats, fmt.Errorf("scanning IMDb TSV: %w", err)
@@ -851,7 +874,7 @@ func (s *Service) fetchTMDB(ctx context.Context, apiKey string, p ParsedTitle) *
 	}
 
 	reqURL := fmt.Sprintf("%s/search/%s?%s", s.tmdbBaseURL, searchType, q.Encode())
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, reqURL, nil)
+	req, err := s.newGETRequest(ctx, reqURL)
 	if err != nil {
 		return nil
 	}
@@ -881,8 +904,7 @@ func (s *Service) fetchTMDB(ctx context.Context, apiKey string, p ParsedTitle) *
 			VoteAverage  float64 `json:"vote_average"`
 		} `json:"results"`
 	}
-	decErr := json.NewDecoder(resp.Body).Decode(&searchRes)
-	_ = resp.Body.Close()
+	decErr := decodeMetadataJSON(resp, &searchRes)
 	if decErr != nil || len(searchRes.Results) == 0 {
 		return nil
 	}
@@ -933,7 +955,7 @@ func (s *Service) fetchTMDB(ctx context.Context, apiKey string, p ParsedTitle) *
 		dq.Set("api_key", apiKey)
 	}
 	detailURL := fmt.Sprintf("%s/%s/%d?%s", s.tmdbBaseURL, kind, hit.ID, dq.Encode())
-	dReq, err := http.NewRequestWithContext(ctx, http.MethodGet, detailURL, nil)
+	dReq, err := s.newGETRequest(ctx, detailURL)
 	if err == nil {
 		if isBearer {
 			dReq.Header.Set("Authorization", "Bearer "+apiKey)
@@ -968,7 +990,7 @@ func (s *Service) fetchTMDB(ctx context.Context, apiKey string, p ParsedTitle) *
 						} `json:"results"`
 					} `json:"videos"`
 				}
-				if json.NewDecoder(dResp.Body).Decode(&det) == nil {
+				if decodeMetadataJSON(dResp, &det) == nil {
 					meta.IMDbID = firstNonEmpty(det.IMDbID, det.ExternalIDs.IMDbID)
 					if det.Runtime > 0 {
 						meta.RuntimeMins = det.Runtime
@@ -1006,7 +1028,6 @@ func (s *Service) fetchTMDB(ctx context.Context, apiKey string, p ParsedTitle) *
 					}
 				}
 			}
-			_ = dResp.Body.Close()
 		}
 	}
 
@@ -1015,7 +1036,7 @@ func (s *Service) fetchTMDB(ctx context.Context, apiKey string, p ParsedTitle) *
 
 func (s *Service) fetchTVMaze(ctx context.Context, p ParsedTitle) *MediaMetadata {
 	reqURL := fmt.Sprintf("%s/singlesearch/shows?q=%s", s.tvmazeBaseURL, url.QueryEscape(p.CleanTitle))
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, reqURL, nil)
+	req, err := s.newGETRequest(ctx, reqURL)
 	if err != nil {
 		return nil
 	}
@@ -1044,8 +1065,7 @@ func (s *Service) fetchTVMaze(ctx context.Context, p ParsedTitle) *MediaMetadata
 			Original string `json:"original"`
 		} `json:"image"`
 	}
-	decErr := json.NewDecoder(resp.Body).Decode(&show)
-	_ = resp.Body.Close()
+	decErr := decodeMetadataJSON(resp, &show)
 	if decErr != nil || strings.TrimSpace(show.Name) == "" {
 		return nil
 	}
@@ -1080,7 +1100,7 @@ func (s *Service) fetchITunesMovie(ctx context.Context, p ParsedTitle) *MediaMet
 	q.Set("country", "US")
 	q.Set("limit", "5")
 	reqURL := fmt.Sprintf("%s/search?%s", s.itunesBaseURL, q.Encode())
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, reqURL, nil)
+	req, err := s.newGETRequest(ctx, reqURL)
 	if err != nil {
 		return nil
 	}
@@ -1094,19 +1114,18 @@ func (s *Service) fetchITunesMovie(ctx context.Context, p ParsedTitle) *MediaMet
 	}
 	var res struct {
 		Results []struct {
-			TrackName            string `json:"trackName"`
-			ArtistName           string `json:"artistName"`
-			LongDescription      string `json:"longDescription"`
-			ShortDescription     string `json:"shortDescription"`
-			ArtworkUrl100        string `json:"artworkUrl100"`
-			PrimaryGenreName     string `json:"primaryGenreName"`
+			TrackName             string `json:"trackName"`
+			ArtistName            string `json:"artistName"`
+			LongDescription       string `json:"longDescription"`
+			ShortDescription      string `json:"shortDescription"`
+			ArtworkUrl100         string `json:"artworkUrl100"`
+			PrimaryGenreName      string `json:"primaryGenreName"`
 			ContentAdvisoryRating string `json:"contentAdvisoryRating"`
-			ReleaseDate          string `json:"releaseDate"`
-			TrackTimeMillis      int    `json:"trackTimeMillis"`
+			ReleaseDate           string `json:"releaseDate"`
+			TrackTimeMillis       int    `json:"trackTimeMillis"`
 		} `json:"results"`
 	}
-	decErr := json.NewDecoder(resp.Body).Decode(&res)
-	_ = resp.Body.Close()
+	decErr := decodeMetadataJSON(resp, &res)
 	if decErr != nil || len(res.Results) == 0 {
 		return nil
 	}
@@ -1167,7 +1186,7 @@ func (s *Service) enrichWithOMDb(ctx context.Context, apiKey string, p ParsedTit
 	}
 
 	reqURL := fmt.Sprintf("%s/?%s", s.omdbBaseURL, q.Encode())
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, reqURL, nil)
+	req, err := s.newGETRequest(ctx, reqURL)
 	if err != nil {
 		return existing
 	}
@@ -1198,8 +1217,7 @@ func (s *Service) enrichWithOMDb(ctx context.Context, apiKey string, p ParsedTit
 			Value  string `json:"Value"`
 		} `json:"Ratings"`
 	}
-	decErr := json.NewDecoder(resp.Body).Decode(&om)
-	_ = resp.Body.Close()
+	decErr := decodeMetadataJSON(resp, &om)
 	if decErr != nil || !strings.EqualFold(om.Response, "True") {
 		return existing
 	}

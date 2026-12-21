@@ -176,6 +176,7 @@ http://shared-provider.local:8080/live/master_u/master_p/1002.ts
 	})
 	cloudSvc.DropboxAPIBaseURL = mockDropbox.URL
 	cloudSvc.DropboxContentBaseURL = mockDropbox.URL
+	cloudSvc.SetHTTPClientForTests(mockDropbox.Client())
 
 	expired := time.Now().UTC().Add(-10 * time.Minute)
 	targetID, err := cloudSvc.CreateTarget(ctx, cloud.CreateTargetInput{

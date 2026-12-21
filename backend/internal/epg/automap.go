@@ -3,6 +3,7 @@ package epg
 import (
 	"context"
 	"fmt"
+	"net/http"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -20,13 +21,22 @@ type AutoMapStats struct {
 
 // Service handles EPG auto-mapping and Curated EPG synchronization.
 type Service struct {
-	pool      *pgxpool.Pool
-	ingestSvc *ingest.Service
+	pool              *pgxpool.Pool
+	ingestSvc         *ingest.Service
+	curatedHTTPClient *http.Client
 }
 
 // NewService constructs an EPG service.
 func NewService(pool *pgxpool.Pool, ingestSvc *ingest.Service) *Service {
 	return &Service{pool: pool, ingestSvc: ingestSvc}
+}
+
+// SetCuratedHTTPClientForTests injects a local mock client for deterministic
+// curated EPG integration tests. Production code should use NewService's guarded client.
+func (s *Service) SetCuratedHTTPClientForTests(client *http.Client) {
+	if client != nil {
+		s.curatedHTTPClient = client
+	}
 }
 
 // AutoMapLayout runs the 3-tier waterfall auto-mapper on a layout:

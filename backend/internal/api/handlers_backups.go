@@ -20,12 +20,12 @@ import (
 
 // StudioBackupSnapshot is a full portable backup of StreamForge layouts, AED profiles, and custom logo packs.
 type StudioBackupSnapshot struct {
-	Version    string                `json:"version"`
-	CreatedAt  time.Time             `json:"created_at"`
-	Summary    studioBackupSummary   `json:"summary"`
-	AEDs       []backupAEDProfile    `json:"aed_profiles"`
-	LogoPacks  []backupLogoPack      `json:"logo_packs"`
-	Layouts    []layout.BackupBundle `json:"layouts"`
+	Version   string                `json:"version"`
+	CreatedAt time.Time             `json:"created_at"`
+	Summary   studioBackupSummary   `json:"summary"`
+	AEDs      []backupAEDProfile    `json:"aed_profiles"`
+	LogoPacks []backupLogoPack      `json:"logo_packs"`
+	Layouts   []layout.BackupBundle `json:"layouts"`
 }
 
 type studioBackupSummary struct {
@@ -298,7 +298,13 @@ func (s *Server) handleRestoreStudioBackup(w http.ResponseWriter, r *http.Reques
 
 	ct := strings.ToLower(r.Header.Get("Content-Type"))
 	if strings.HasPrefix(ct, "multipart/form-data") {
+		limitRequestBody(w, r, maxBackupRequestBytes)
+		defer cleanupMultipartForm(r)
 		if err := r.ParseMultipartForm(32 << 20); err != nil {
+			if isPayloadTooLarge(err) {
+				writePayloadTooLarge(w, "backup upload request must be 128 MB or smaller")
+				return
+			}
 			writeError(w, http.StatusBadRequest, "bad_request", "invalid multipart form")
 			return
 		}
@@ -309,7 +315,7 @@ func (s *Server) handleRestoreStudioBackup(w http.ResponseWriter, r *http.Reques
 		}
 		defer file.Close()
 
-		var reader io.Reader = io.LimitReader(file, 32<<20)
+		var reader io.Reader = io.LimitReader(file, maxBackupRequestBytes+1)
 		if strings.HasSuffix(strings.ToLower(header.Filename), ".gz") {
 			gz, err := gzip.NewReader(reader)
 			if err != nil {
@@ -318,9 +324,13 @@ func (s *Server) handleRestoreStudioBackup(w http.ResponseWriter, r *http.Reques
 			}
 			defer gz.Close()
 			// Cap decompressed JSON size to 64 MB to prevent gzip decompression bombs.
-			reader = io.LimitReader(gz, 64<<20)
+			reader = io.LimitReader(gz, maxBackupJSONBytes+1)
 		}
-		if err := json.NewDecoder(reader).Decode(&snap); err != nil {
+		if err := decodeJSONWithLimit(reader, &snap, maxBackupJSONBytes); err != nil {
+			if isPayloadTooLarge(err) {
+				writePayloadTooLarge(w, "backup snapshot must be 64 MB or smaller after decompression")
+				return
+			}
 			writeError(w, http.StatusBadRequest, "invalid_json", "invalid backup snapshot JSON")
 			return
 		}
@@ -329,7 +339,11 @@ func (s *Server) handleRestoreStudioBackup(w http.ResponseWriter, r *http.Reques
 			Filename string                `json:"filename"`
 			Snapshot *StudioBackupSnapshot `json:"snapshot"`
 		}
-		if err := decodeJSON(r, &req); err != nil {
+		if err := decodeJSONWithLimit(r.Body, &req, maxBackupJSONBytes); err != nil {
+			if isPayloadTooLarge(err) {
+				writePayloadTooLarge(w, "backup snapshot request must be 64 MB or smaller")
+				return
+			}
 			writeError(w, http.StatusBadRequest, "bad_request", "invalid JSON payload")
 			return
 		}
@@ -343,7 +357,7 @@ func (s *Server) handleRestoreStudioBackup(w http.ResponseWriter, r *http.Reques
 				return
 			}
 			defer f.Close()
-			var reader io.Reader = io.LimitReader(f, 64<<20)
+			var reader io.Reader = io.LimitReader(f, maxBackupJSONBytes+1)
 			if strings.HasSuffix(strings.ToLower(filename), ".gz") {
 				gz, err := gzip.NewReader(f)
 				if err != nil {
@@ -351,9 +365,13 @@ func (s *Server) handleRestoreStudioBackup(w http.ResponseWriter, r *http.Reques
 					return
 				}
 				defer gz.Close()
-				reader = io.LimitReader(gz, 64<<20)
+				reader = io.LimitReader(gz, maxBackupJSONBytes+1)
 			}
-			if err := json.NewDecoder(reader).Decode(&snap); err != nil {
+			if err := decodeJSONWithLimit(reader, &snap, maxBackupJSONBytes); err != nil {
+				if isPayloadTooLarge(err) {
+					writePayloadTooLarge(w, "backup snapshot must be 64 MB or smaller after decompression")
+					return
+				}
 				writeError(w, http.StatusBadRequest, "invalid_json", "invalid backup snapshot JSON")
 				return
 			}

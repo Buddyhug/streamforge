@@ -92,7 +92,7 @@ func TestPhase7AlertsLogoLibraryAndCatchup(t *testing.T) {
 	var discordReceived map[string]any
 	var telegramReceived map[string]any
 
-	mockWebhookSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	mockWebhookSrv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
 		defer mu.Unlock()
 		var payload map[string]any
@@ -107,6 +107,7 @@ func TestPhase7AlertsLogoLibraryAndCatchup(t *testing.T) {
 	}))
 	defer mockWebhookSrv.Close()
 	notifySvc.SetTelegramBaseURL(mockWebhookSrv.URL)
+	notifySvc.SetHTTPClientForTests(mockWebhookSrv.Client())
 
 	// Create Discord webhook
 	discRes := doReq(http.MethodPost, "/api/v1/alerts/webhooks", map[string]any{
