@@ -38,3 +38,9 @@ Execute phases sequentially. Mark items `[x]` only after unit/integration tests 
 - [x] **5.3 AED UI Studio:** Build interactive regex tester and live XMLTV preview modal in React.
 - [x] **5.4 Layout Backup/Restore & Polish:** Add JSON layout export/import, failover backup stream support, and production multi-stage Dockerfiles.
 - [x] **Phase 5 Verification:** End-to-end test: sync a mock PPV channel name → run AED sports matcher → verify enriched `<programme>` appears in both trimmed XMLTV and XC `get_short_epg`.
+
+## Live format and refresh verification
+
+- [x] Verify generated TS and HLS destinations, fixed links, failed refresh rollback, multi-batch XMLTV replacement and end-of-stream delivery in CI.
+- [x] Decode local sample media through the redirect integration test.
+- [ ] Measure a real player separately. A fixture cannot establish device latency or network reliability.

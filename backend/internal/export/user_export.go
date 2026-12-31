@@ -147,8 +147,9 @@ func (s *Service) StreamLayoutM3UForUserWithOptions(ctx context.Context, layoutI
 		  AND lc.is_hidden = FALSE
 		  AND lg.is_hidden = FALSE
 		  AND pc.is_active = TRUE
+		  AND (NOT $2::boolean OR pc.live_url_kind <> 'm3u8')
 		ORDER BY lg.sort_order ASC, lc.sort_order ASC, lc.xc_stream_id ASC
-	`, layoutID)
+	`, layoutID, opts.ProxyStreams)
 	if err != nil {
 		return 0, fmt.Errorf("querying layout channels for user m3u: %w", err)
 	}

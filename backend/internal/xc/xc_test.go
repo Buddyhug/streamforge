@@ -58,6 +58,10 @@ func TestPhase4XCServerCompliance(t *testing.T) {
 	mockUpstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/player_api.php" {
 			switch r.URL.Query().Get("action") {
+			case "get_live_categories":
+				_, _ = w.Write([]byte(`[{"category_id":1,"category_name":"Local"}]`))
+			case "get_live_streams":
+				_, _ = w.Write([]byte(`[{"stream_id":101,"name":"Dual","category_id":"1"}]`))
 			case "get_vod_categories":
 				_, _ = w.Write([]byte(`[{"category_id":"10","category_name":"Action Movies","parent_id":0},{"category_id":"99","category_name":"Adult","parent_id":0}]`))
 			case "get_vod_streams":
@@ -70,6 +74,11 @@ func TestPhase4XCServerCompliance(t *testing.T) {
 			return
 		}
 		if strings.HasPrefix(r.URL.Path, "/live/") {
+			if strings.HasSuffix(r.URL.Path, ".m3u8") {
+				w.Header().Set("Content-Type", "application/vnd.apple.mpegurl")
+				_, _ = w.Write([]byte("#EXTM3U\n#EXT-X-TARGETDURATION:1\n#EXTINF:1,\nsegment.ts\n#EXT-X-ENDLIST\n"))
+				return
+			}
 			w.Header().Set("Content-Type", "video/mp2t")
 			_, _ = w.Write([]byte("MOCK-TS-STREAM-PAYLOAD"))
 			return
@@ -201,6 +210,10 @@ func TestPhase4XCServerCompliance(t *testing.T) {
 		t.Fatalf("XC JSON type quirk violated (stream_id & num must be int, category_id must be string): %s", string(rawStreams))
 	}
 
+	if streams[0]["container_extension"] != "ts" {
+		t.Fatal("fixed TS channel needs an accurate format hint")
+	}
+
 	// 4. get_short_epg (Base64 title & description check)
 	resp, _ = http.Get(fmt.Sprintf("%s/player_api.php?username=%s&password=%s&action=get_short_epg&stream_id=%s", ts.URL, u.XCUsername, u.XCPassword, streamIDNum.String()))
 	var epgBody struct {
@@ -230,6 +243,22 @@ func TestPhase4XCServerCompliance(t *testing.T) {
 	if !strings.Contains(loc, "/live/dedicated_u/dedicated_p/5001.ts") {
 		t.Fatalf("expected 302 Location with user-swapped credentials, got %q", loc)
 	}
+
+	// An M3U URL that looks like an XC path is still a fixed URL.
+	livePrefix := fmt.Sprintf("%s/live/%s/%s/", ts.URL, u.XCUsername, u.XCPassword)
+	checkLive := func(t *testing.T, file string, status int, location string) {
+		t.Helper()
+		response, err := clientNoRedirect.Get(livePrefix + file)
+		if err != nil {
+			t.Fatal("failed to query the local test server")
+		}
+		defer response.Body.Close()
+		if response.StatusCode != status || response.Header.Get("Location") != location {
+			t.Fatalf("%s: unexpected status %d or redirect destination", file, response.StatusCode)
+		}
+	}
+	checkLive(t, streamIDNum.String()+".m3u8", http.StatusNotAcceptable, "")
+	checkLive(t, streamIDNum.String()+".mp4", http.StatusNotAcceptable, "")
 
 	// 6. VOD & Series passthrough respecting allowed_vod_cats & allowed_series_cats!
 	resp, _ = http.Get(fmt.Sprintf("%s/player_api.php?username=%s&password=%s&action=get_vod_streams", ts.URL, u.XCUsername, u.XCPassword))
@@ -304,5 +333,61 @@ func TestPhase4XCServerCompliance(t *testing.T) {
 	if strings.Contains(m3uOutput, mockUpstream.URL) || strings.Contains(m3uOutput, "up_user") || strings.Contains(m3uOutput, "up_pass") {
 		t.Fatalf("proxy-mode M3U leaked upstream provider URL or credentials:\n%s", m3uOutput)
 	}
+	checkLive(t, streamIDNum.String()+".m3u8", http.StatusNotAcceptable, "")
+
+	// Reuse the mock XC account after all checks for the original M3U row.
+	// The importer builds a TS path and records that its suffix is selectable.
+	if _, err := ingestSvc.SyncSource(ctx, sourceID); err != nil {
+		t.Fatal("mock XC source sync failed")
+	}
+	var generated uuid.UUID
+	if err := pool.QueryRow(ctx, `SELECT id FROM provider_channels WHERE source_id=$1
+		AND external_id='101' AND live_url_kind='xc'`, sourceID).Scan(&generated); err != nil {
+		t.Fatal("missing generated XC channel")
+	}
+	if _, err := layoutSvc.BulkAddChannels(ctx, lay.ID, grp.ID, []uuid.UUID{generated}); err != nil {
+		t.Fatal(err)
+	}
+	var mapped int
+	if err := pool.QueryRow(ctx, `SELECT xc_stream_id FROM layout_channels
+		WHERE layout_id=$1 AND provider_channel_id=$2`, lay.ID, generated).Scan(&mapped); err != nil {
+		t.Fatal(err)
+	}
+	channel := fmt.Sprint(mapped)
+	checkLive(t, channel+".m3u8", http.StatusNotAcceptable, "") // TS-only proxy
+	if err := usersSvc.AssignLayout(ctx, u.ID, users.AssignLayoutInput{
+		LayoutID: lay.ID, IsPrimaryXC: true, AllowedVODCats: []string{}, AllowedSeriesCats: []string{},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	origin := mockUpstream.URL + "/live/dedicated_u/dedicated_p/101"
+	checkLive(t, channel, http.StatusFound, origin+".ts")
+	for ext, mime := range map[string]string{".ts": "video/mp2t", ".m3u8": "application/vnd.apple.mpegurl"} {
+		checkLive(t, channel+ext, http.StatusFound, origin+ext)
+		res, err := ts.Client().Get(livePrefix + channel + ext)
+		if err != nil {
+			t.Fatal("failed to follow redirect")
+		}
+		res.Body.Close()
+		if res.StatusCode != http.StatusOK || res.Header.Get("Content-Type") != mime {
+			t.Fatalf("wrong content for %s", ext)
+		}
+	}
+	t.Run("compatible backup for fixed TS primary", func(t *testing.T) {
+		if _, err := pool.Exec(ctx, `UPDATE layout_channels SET backup_channel_ids=ARRAY[$1::uuid]
+			WHERE layout_id=$2 AND provider_channel_id=$3`, generated, lay.ID, provChID); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := pool.Exec(ctx, `UPDATE provider_channels SET is_active=TRUE, health_status='offline'
+			WHERE id=$1`, provChID); err != nil {
+			t.Fatal(err)
+		}
+		checkLive(t, streamIDNum.String()+".m3u8", http.StatusFound, origin+".m3u8")
+		checkLive(t, streamIDNum.String()+".ts", http.StatusFound, origin+".ts")
+		if _, err := pool.Exec(ctx, `UPDATE provider_channels SET health_status='offline' WHERE id=$1`, generated); err != nil {
+			t.Fatal(err)
+		}
+		checkLive(t, streamIDNum.String()+".m3u8", http.StatusNotAcceptable, "")
+	})
 	t.Log("Phase 4 XC Server compliance verified: auth, live cats/streams JSON types, Base64 EPG, 302 redirect, proxy mode, VOD/Series filtering, get.php, xmltv.php")
 }

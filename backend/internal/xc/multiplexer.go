@@ -1,12 +1,14 @@
 package xc
 
 import (
+	"bufio"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"io"
 	"net/http"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -43,7 +45,6 @@ type sharedTuner struct {
 
 	mu          sync.Mutex
 	subs        map[*subscriber]struct{}
-	done        chan struct{}
 	ready       chan struct{}
 	startErr    error
 	cancelUp    context.CancelFunc
@@ -160,7 +161,6 @@ func (m *StreamMultiplexer) ServeStream(
 			channelName: channelName,
 			startedAt:   time.Now().UTC(),
 			subs:        map[*subscriber]struct{}{sub: {}},
-			done:        make(chan struct{}),
 			ready:       make(chan struct{}),
 			cancelUp:    cancelUp,
 		}
@@ -196,8 +196,6 @@ func (m *StreamMultiplexer) ServeStream(
 		select {
 		case <-r.Context().Done():
 			return nil
-		case <-t.done:
-			return nil
 		case chunk, ok := <-sub.ch:
 			if !ok {
 				return nil
@@ -212,10 +210,26 @@ func (m *StreamMultiplexer) ServeStream(
 	}
 }
 
-func (m *StreamMultiplexer) pumpUpstream(ctx context.Context, t *sharedTuner, candidates []string, ua string) {
-	defer close(t.done)
+// Some origins label HLS playlists as generic binary data. Peek only while
+// the marker still matches, so a TS sync byte is enough to start playback.
+// Read from this same buffer afterwards to preserve every byte.
+func canRelayPayload(body *bufio.Reader) bool {
+	const marker = "#EXTM3U"
+	for i := 0; i < len(marker); i++ {
+		prefix, err := body.Peek(i + 1)
+		if err != nil {
+			return false
+		}
+		if prefix[i] != marker[i] {
+			return true
+		}
+	}
+	return false
+}
 
+func (m *StreamMultiplexer) pumpUpstream(ctx context.Context, t *sharedTuner, candidates []string, ua string) {
 	var resp *http.Response
+	var body *bufio.Reader
 	for _, target := range candidates {
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
 		if err != nil {
@@ -227,9 +241,13 @@ func (m *StreamMultiplexer) pumpUpstream(ctx context.Context, t *sharedTuner, ca
 			req.Header.Set("User-Agent", "StreamForge-SharedTuner/1.0")
 		}
 		tryResp, err := m.httpClient.Do(req)
-		if err == nil && tryResp.StatusCode >= 200 && tryResp.StatusCode < 400 {
-			resp = tryResp
-			break
+		if err == nil && tryResp.StatusCode >= 200 && tryResp.StatusCode < 300 &&
+			!strings.Contains(strings.ToLower(tryResp.Header.Get("Content-Type")), "mpegurl") {
+			body = bufio.NewReader(tryResp.Body)
+			if canRelayPayload(body) {
+				resp = tryResp
+				break
+			}
 		}
 		if tryResp != nil {
 			_ = tryResp.Body.Close()
@@ -249,7 +267,7 @@ func (m *StreamMultiplexer) pumpUpstream(ctx context.Context, t *sharedTuner, ca
 
 	buf := make([]byte, 32*1024)
 	for {
-		n, err := resp.Body.Read(buf)
+		n, err := body.Read(buf)
 		if n > 0 {
 			t.bytesRelayed.Add(int64(n))
 			pkt := make([]byte, n)
@@ -312,6 +330,11 @@ func (m *StreamMultiplexer) removeTuner(t *sharedTuner) {
 	m.mu.Lock()
 	t.mu.Lock()
 	t.stopped = true
+	// Only the pump sends to these queues. Closing them after its last
+	// write lets each viewer drain queued data before seeing EOF.
+	for sub := range t.subs {
+		close(sub.ch)
+	}
 	if t.graceTimer != nil {
 		t.graceTimer.Stop()
 		t.graceTimer = nil

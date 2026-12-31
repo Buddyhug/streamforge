@@ -5,6 +5,7 @@ import (
 	"crypto/subtle"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -21,6 +22,7 @@ import (
 	"github.com/redis/go-redis/v9"
 	"github.com/streamforge/backend/internal/crypto"
 	"github.com/streamforge/backend/internal/export"
+	"github.com/streamforge/backend/internal/liveurl"
 	"github.com/streamforge/backend/internal/metadata"
 )
 
@@ -319,6 +321,10 @@ func (s *Server) writeAuthAndServerInfo(w http.ResponseWriter, r *http.Request, 
 		port = p
 	}
 
+	formats := []string{liveurl.HLS, liveurl.TS}
+	if u.ProxyStreams {
+		formats = []string{liveurl.TS}
+	}
 	writeXCJSON(w, http.StatusOK, map[string]any{
 		"user_info": map[string]any{
 			"username":               u.XCUsername,
@@ -331,7 +337,7 @@ func (s *Server) writeAuthAndServerInfo(w http.ResponseWriter, r *http.Request, 
 			"active_cons":            strconv.Itoa(active),
 			"created_at":             strconv.FormatInt(u.CreatedAt.Unix(), 10),
 			"max_connections":        strconv.Itoa(u.MaxConnections),
-			"allowed_output_formats": []string{"m3u8", "ts"},
+			"allowed_output_formats": formats,
 		},
 		"server_info": map[string]any{
 			"url":             host,
@@ -406,6 +412,7 @@ type xcLiveStream struct {
 	CustomSID         string `json:"custom_sid"`
 	TVArchive         int    `json:"tv_archive"`
 	DirectSource      string `json:"direct_source"`
+	ContainerExt      string `json:"container_extension,omitempty"`
 	TVArchiveDuration int    `json:"tv_archive_duration"`
 }
 
@@ -416,7 +423,7 @@ func (s *Server) handleGetLiveStreams(w http.ResponseWriter, r *http.Request, u 
 	}
 
 	filterCat := strings.TrimSpace(r.FormValue("category_id"))
-	cacheKey := fmt.Sprintf("xc:live_streams:%s:%s", u.LayoutID.String(), filterCat)
+	cacheKey := fmt.Sprintf("xc:live_streams:v2:%s:%t:%s", u.LayoutID.String(), u.ProxyStreams, filterCat)
 	if s.serveFromRedisCache(r.Context(), w, cacheKey) {
 		return
 	}
@@ -430,6 +437,7 @@ func (s *Server) handleGetLiveStreams(w http.ResponseWriter, r *http.Request, u 
 			COALESCE(NULLIF(lc.custom_logo_url, ''), pc.tvg_logo, ''),
 			COALESCE(ec.xmltv_id, pc.tvg_id, ''),
 			lc.created_at,
+			pc.live_url_kind,
 			COALESCE(pc.catchup_attrs, '{}'::jsonb)
 		FROM layout_channels lc
 		JOIN layout_groups lg ON lg.id = lc.layout_group_id
@@ -458,10 +466,21 @@ func (s *Server) handleGetLiveStreams(w http.ResponseWriter, r *http.Request, u 
 			logo       string
 			epgID      string
 			createdAt  time.Time
+			kind       string
 			catchupRaw []byte
 		)
-		if err := rows.Scan(&streamID, &name, &chNum, &groupID, &logo, &epgID, &createdAt, &catchupRaw); err != nil {
+		if err := rows.Scan(&streamID, &name, &chNum, &groupID, &logo, &epgID, &createdAt, &kind, &catchupRaw); err != nil {
 			continue
+		}
+		var extension string
+		switch kind {
+		case liveurl.HLS:
+			if u.ProxyStreams {
+				continue
+			}
+			extension = liveurl.HLS
+		case liveurl.TS, liveurl.Generated:
+			extension = liveurl.TS
 		}
 		catIDStr := categoryNumID(groupID)
 		if filterCat != "" && filterCat != catIDStr {
@@ -502,6 +521,7 @@ func (s *Server) handleGetLiveStreams(w http.ResponseWriter, r *http.Request, u 
 			CustomSID:         "",
 			TVArchive:         tvArchive,
 			DirectSource:      "",
+			ContainerExt:      extension,
 			TVArchiveDuration: tvArchiveDur,
 		})
 	}
@@ -697,6 +717,8 @@ func (s *Server) handleXMLTV(w http.ResponseWriter, r *http.Request) {
 	_, _, _ = s.exportSvc.StreamLayoutXMLTV(r.Context(), *user.LayoutID, w, wantsGzip)
 }
 
+var errLiveFormat = errors.New("live format unavailable")
+
 func (s *Server) handleStreamPlayback(mediaType string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		username := chi.URLParam(r, "username")
@@ -712,6 +734,9 @@ func (s *Server) handleStreamPlayback(mediaType string) http.HandlerFunc {
 		// Parse numeric stream/vod/episode ID and optional extension (.ts, .m3u8, .mp4, .mkv).
 		idStr := streamFile
 		ext := "ts"
+		if mediaType == "live" {
+			ext = "" // Allow legacy extensionless requests to keep the stored format.
+		}
 		if dotIdx := strings.LastIndex(streamFile, "."); dotIdx > 0 {
 			idStr = streamFile[:dotIdx]
 			ext = streamFile[dotIdx+1:]
@@ -730,7 +755,16 @@ func (s *Server) handleStreamPlayback(mediaType string) http.HandlerFunc {
 				http.Error(w, "No layout assigned", http.StatusNotFound)
 				return
 			}
-			upstreamURL, backupURLs, err = s.resolveLiveStreamURL(r.Context(), user, numericID)
+			ext = strings.ToLower(ext)
+			if strings.HasSuffix(streamFile, ".") || (ext != "" && ext != liveurl.TS && ext != liveurl.HLS) {
+				http.Error(w, errLiveFormat.Error(), http.StatusNotAcceptable)
+				return
+			}
+			upstreamURL, backupURLs, err = s.resolveLiveStreamURL(r.Context(), user, numericID, ext)
+			if errors.Is(err, errLiveFormat) {
+				http.Error(w, errLiveFormat.Error(), http.StatusNotAcceptable)
+				return
+			}
 		} else {
 			upstreamURL, err = s.resolveVODSeriesStreamURL(r.Context(), user, mediaType, idStr, ext)
 		}
@@ -756,7 +790,7 @@ func (s *Server) handleStreamPlayback(mediaType string) http.HandlerFunc {
 
 		// Shared-Tuner Multiplexer for live MPEG-TS / continuous streams (not HLS .m3u8 playlists):
 		// multiple TVs watching the same channel share a SINGLE upstream provider connection!
-		if mediaType == "live" && s.multiplexer != nil && !strings.Contains(strings.ToLower(upstreamURL), ".m3u8") {
+		if mediaType == "live" && s.multiplexer != nil {
 			chLabel := fmt.Sprintf("Channel #%d", numericID)
 			if err := s.multiplexer.ServeStream(w, r, chLabel, candidates); err != nil {
 				http.Error(w, "Upstream stream unavailable", http.StatusBadGateway)
@@ -800,18 +834,18 @@ func (s *Server) handleStreamPlayback(mediaType string) http.HandlerFunc {
 	}
 }
 
-func (s *Server) resolveLiveStreamURL(ctx context.Context, user *xcUser, streamID int) (string, []string, error) {
+func (s *Server) resolveLiveStreamURL(ctx context.Context, user *xcUser, streamID int, requested string) (string, []string, error) {
 	var sourceID uuid.UUID
 	var urlEnc []byte
-	var primaryHealth string
+	var kind, primaryHealth string
 	var backupIDs []uuid.UUID
 	err := s.pool.QueryRow(ctx, `
-		SELECT pc.source_id, pc.stream_url_enc, COALESCE(pc.health_status, 'unknown'), lc.backup_channel_ids
+		SELECT pc.source_id, pc.stream_url_enc, pc.live_url_kind, COALESCE(pc.health_status, 'unknown'), lc.backup_channel_ids
 		FROM layout_channels lc
 		JOIN provider_channels pc ON pc.id = lc.provider_channel_id
 		WHERE lc.layout_id = $1 AND lc.xc_stream_id = $2
 		LIMIT 1
-	`, *user.LayoutID, streamID).Scan(&sourceID, &urlEnc, &primaryHealth, &backupIDs)
+	`, *user.LayoutID, streamID).Scan(&sourceID, &urlEnc, &kind, &primaryHealth, &backupIDs)
 	if err != nil {
 		return "", nil, err
 	}
@@ -821,17 +855,26 @@ func (s *Server) resolveLiveStreamURL(ctx context.Context, user *xcUser, streamI
 		return "", nil, err
 	}
 
-	rawURL = s.applyUserSourceCreds(ctx, user.ID, sourceID, rawURL)
+	rawURL, compatible := liveurl.Select(rawURL, kind, requested, user.ProxyStreams)
+	if compatible {
+		rawURL = s.applyUserSourceCreds(ctx, user.ID, sourceID, rawURL)
+	} else if len(backupIDs) == 0 || (user.ProxyStreams && requested == liveurl.HLS) {
+		return "", nil, errLiveFormat
+	}
 
 	backups := make([]string, 0, len(backupIDs))
 	healthyBackupIdx := -1
 	for _, bID := range backupIDs {
 		var bSrcID uuid.UUID
 		var bEnc []byte
-		var bHealth string
-		if err := s.pool.QueryRow(ctx, `SELECT source_id, stream_url_enc, COALESCE(health_status, 'unknown') FROM provider_channels WHERE id = $1 AND is_active = TRUE`, bID).Scan(&bSrcID, &bEnc, &bHealth); err == nil {
+		var bKind, bHealth string
+		if err := s.pool.QueryRow(ctx, `SELECT source_id, stream_url_enc, live_url_kind, COALESCE(health_status, 'unknown') FROM provider_channels WHERE id = $1 AND is_active = TRUE`, bID).Scan(&bSrcID, &bEnc, &bKind, &bHealth); err == nil {
 			if bPlain, err := s.cipher.DecryptString(bEnc); err == nil {
-				resolved := s.applyUserSourceCreds(ctx, user.ID, bSrcID, bPlain)
+				selected, ok := liveurl.Select(bPlain, bKind, requested, user.ProxyStreams)
+				if !ok {
+					continue
+				}
+				resolved := s.applyUserSourceCreds(ctx, user.ID, bSrcID, selected)
 				if healthyBackupIdx == -1 && bHealth != "offline" {
 					healthyBackupIdx = len(backups)
 				}
@@ -840,9 +883,12 @@ func (s *Server) resolveLiveStreamURL(ctx context.Context, user *xcUser, streamI
 		}
 	}
 
-	// Health-aware failover for HTTP 302 Redirect mode too: if the primary stream was probed offline
-	// and a healthy backup exists, promote the healthy backup to primary (keeping old primary as fallback).
-	if primaryHealth == "offline" && healthyBackupIdx >= 0 {
+	// An incompatible primary must never be retried for this format. A
+	// compatible but offline primary remains a last resort in relay mode.
+	if !compatible && healthyBackupIdx < 0 {
+		return "", nil, errLiveFormat
+	}
+	if (!compatible || primaryHealth == "offline") && healthyBackupIdx >= 0 {
 		chosen := backups[healthyBackupIdx]
 		reordered := make([]string, 0, len(backups))
 		for i, b := range backups {
@@ -850,7 +896,9 @@ func (s *Server) resolveLiveStreamURL(ctx context.Context, user *xcUser, streamI
 				reordered = append(reordered, b)
 			}
 		}
-		reordered = append(reordered, rawURL)
+		if compatible {
+			reordered = append(reordered, rawURL)
+		}
 		return chosen, reordered, nil
 	}
 
