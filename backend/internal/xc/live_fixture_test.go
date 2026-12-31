@@ -121,7 +121,7 @@ func TestLiveFixtureRedirects(t *testing.T) {
 	check("assign layout", accounts.AssignLayout(ctx, user.ID, users.AssignLayoutInput{
 		LayoutID: lay.ID, IsPrimaryXC: true, AllowedVODCats: []string{}, AllowedSeriesCats: []string{},
 	}))
-	server := xc.NewServer(pool, "", cipher, export.NewService(pool, cipher), "")
+	server := xc.NewServer(pool, os.Getenv("TEST_REDIS_URL"), cipher, export.NewService(pool, cipher), "")
 	defer server.Close()
 	router := chi.NewRouter()
 	server.Mount(router)
@@ -177,4 +177,59 @@ func TestLiveFixtureRedirects(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("direct and relay lineups", func(t *testing.T) {
+		// Both modes use the same layout. A cached redirect list must not
+		// advertise an HLS-only channel when the account switches to TS relay.
+		auth := "?username=" + user.XCUsername + "&password=" + user.XCPassword
+		get := func(path string) *httptest.ResponseRecorder {
+			t.Helper()
+			w := httptest.NewRecorder()
+			router.ServeHTTP(w, httptest.NewRequestWithContext(ctx, "GET", path, nil))
+			if w.Code != http.StatusOK {
+				t.Fatalf("lineup request returned HTTP %d", w.Code)
+			}
+			return w
+		}
+		for _, proxy := range []bool{false, true} {
+			want := 4
+			if proxy {
+				want = 3
+				err := accounts.AssignLayout(ctx, user.ID, users.AssignLayoutInput{
+					LayoutID: lay.ID, IsPrimaryXC: true, ProxyStreams: true,
+					AllowedVODCats: []string{}, AllowedSeriesCats: []string{},
+				})
+				if err != nil {
+					t.Fatal("could not enable relay for fixture")
+				}
+			}
+			var streams []struct {
+				ID   int    `json:"stream_id"`
+				Kind string `json:"container_extension"`
+			}
+			api := get("/player_api.php" + auth + "&action=get_live_streams")
+			if json.NewDecoder(api.Body).Decode(&streams) != nil || len(streams) != want {
+				t.Fatalf("expected %d XC channels", want)
+			}
+			for _, stream := range streams {
+				kind := "ts"
+				if stream.ID == ids["102"] {
+					if proxy {
+						t.Fatal("relay advertised an HLS-only channel")
+					}
+					kind = "m3u8"
+				}
+				if stream.Kind != kind {
+					t.Fatal("unexpected XC format hint")
+				}
+			}
+			m3u := get("/get.php" + auth).Body.String()
+			if strings.Count(m3u, "#EXTINF:") != want || strings.Contains(m3u, "Fixed HLS") == proxy {
+				t.Fatalf("incorrect M3U lineup in proxy mode %t", proxy)
+			}
+			if proxy && strings.Contains(m3u, base) {
+				t.Fatal("relay playlist exposed an upstream address")
+			}
+		}
+	})
 }

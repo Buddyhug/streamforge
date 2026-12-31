@@ -856,10 +856,11 @@ func (s *Server) resolveLiveStreamURL(ctx context.Context, user *xcUser, streamI
 	}
 
 	rawURL, compatible := liveurl.Select(rawURL, kind, requested, user.ProxyStreams)
-	if !compatible {
+	if compatible {
+		rawURL = s.applyUserSourceCreds(ctx, user.ID, sourceID, rawURL)
+	} else if len(backupIDs) == 0 || (user.ProxyStreams && requested == liveurl.HLS) {
 		return "", nil, errLiveFormat
 	}
-	rawURL = s.applyUserSourceCreds(ctx, user.ID, sourceID, rawURL)
 
 	backups := make([]string, 0, len(backupIDs))
 	healthyBackupIdx := -1
@@ -882,9 +883,12 @@ func (s *Server) resolveLiveStreamURL(ctx context.Context, user *xcUser, streamI
 		}
 	}
 
-	// Health-aware failover for HTTP 302 Redirect mode too: if the primary stream was probed offline
-	// and a healthy backup exists, promote the healthy backup to primary (keeping old primary as fallback).
-	if primaryHealth == "offline" && healthyBackupIdx >= 0 {
+	// An incompatible primary must never be retried for this format. A
+	// compatible but offline primary remains a last resort in relay mode.
+	if !compatible && healthyBackupIdx < 0 {
+		return "", nil, errLiveFormat
+	}
+	if (!compatible || primaryHealth == "offline") && healthyBackupIdx >= 0 {
 		chosen := backups[healthyBackupIdx]
 		reordered := make([]string, 0, len(backups))
 		for i, b := range backups {
@@ -892,7 +896,9 @@ func (s *Server) resolveLiveStreamURL(ctx context.Context, user *xcUser, streamI
 				reordered = append(reordered, b)
 			}
 		}
-		reordered = append(reordered, rawURL)
+		if compatible {
+			reordered = append(reordered, rawURL)
+		}
 		return chosen, reordered, nil
 	}
 

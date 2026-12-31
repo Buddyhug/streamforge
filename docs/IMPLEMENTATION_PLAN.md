@@ -41,5 +41,6 @@ Execute phases sequentially. Mark items `[x]` only after unit/integration tests 
 
 ## Live format and refresh verification
 
-- [ ] Verify generated TS and HLS destinations, fixed links, failed refresh rollback, multi-batch XMLTV replacement and end-of-stream delivery in CI.
-- [ ] Decode local sample media through the redirect integration test, then measure a real player separately. A fixture cannot establish device latency or network reliability.
+- [x] Verify generated TS and HLS destinations, fixed links, failed refresh rollback, multi-batch XMLTV replacement and end-of-stream delivery in CI.
+- [x] Decode local sample media through the redirect integration test.
+- [ ] Measure a real player separately. A fixture cannot establish device latency or network reliability.

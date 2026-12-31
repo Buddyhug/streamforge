@@ -1,6 +1,7 @@
 package xc
 
 import (
+	"bufio"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -209,9 +210,26 @@ func (m *StreamMultiplexer) ServeStream(
 	}
 }
 
-func (m *StreamMultiplexer) pumpUpstream(ctx context.Context, t *sharedTuner, candidates []string, ua string) {
+// Some origins label HLS playlists as generic binary data. Peek only while
+// the marker still matches, so a TS sync byte is enough to start playback.
+// Read from this same buffer afterwards to preserve every byte.
+func canRelayPayload(body *bufio.Reader) bool {
+	const marker = "#EXTM3U"
+	for i := 0; i < len(marker); i++ {
+		prefix, err := body.Peek(i + 1)
+		if err != nil {
+			return false
+		}
+		if prefix[i] != marker[i] {
+			return true
+		}
+	}
+	return false
+}
 
+func (m *StreamMultiplexer) pumpUpstream(ctx context.Context, t *sharedTuner, candidates []string, ua string) {
 	var resp *http.Response
+	var body *bufio.Reader
 	for _, target := range candidates {
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
 		if err != nil {
@@ -225,8 +243,11 @@ func (m *StreamMultiplexer) pumpUpstream(ctx context.Context, t *sharedTuner, ca
 		tryResp, err := m.httpClient.Do(req)
 		if err == nil && tryResp.StatusCode >= 200 && tryResp.StatusCode < 300 &&
 			!strings.Contains(strings.ToLower(tryResp.Header.Get("Content-Type")), "mpegurl") {
-			resp = tryResp
-			break
+			body = bufio.NewReader(tryResp.Body)
+			if canRelayPayload(body) {
+				resp = tryResp
+				break
+			}
 		}
 		if tryResp != nil {
 			_ = tryResp.Body.Close()
@@ -246,7 +267,7 @@ func (m *StreamMultiplexer) pumpUpstream(ctx context.Context, t *sharedTuner, ca
 
 	buf := make([]byte, 32*1024)
 	for {
-		n, err := resp.Body.Read(buf)
+		n, err := body.Read(buf)
 		if n > 0 {
 			t.bytesRelayed.Add(int64(n))
 			pkt := make([]byte, n)

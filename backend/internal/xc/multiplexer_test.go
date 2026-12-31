@@ -1,12 +1,15 @@
 package xc
 
 import (
+	"bufio"
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/iotest"
 	"time"
 )
 
@@ -74,11 +77,16 @@ func TestSharedTunerMultiplexerSharesSingleUpstreamConnection(t *testing.T) {
 }
 
 func TestFiniteStreamDrainsQueueAndSkipsManifest(t *testing.T) {
-	const payload = "final packet"
+	const payload = "\x47\x40\x00\x10final packet\x00\xff"
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/opaque" {
+		switch r.URL.Path {
+		case "/opaque":
 			w.Header().Set("Content-Type", "application/vnd.apple.mpegurl")
 			_, _ = w.Write([]byte("#EXTM3U\npart.ts\n"))
+			return
+		case "/generic":
+			w.Header().Set("Content-Type", "application/octet-stream")
+			_, _ = w.Write([]byte("#EXTM3U\nrelative.ts\n"))
 			return
 		}
 		w.Header().Set("Content-Type", "video/mp2t")
@@ -91,10 +99,21 @@ func TestFiniteStreamDrainsQueueAndSkipsManifest(t *testing.T) {
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		rec := httptest.NewRecorder()
 		req := httptest.NewRequestWithContext(ctx, http.MethodGet, "/fixture.ts", nil)
-		err := mux.ServeStream(rec, req, "test", []string{upstream.URL + "/opaque", upstream.URL + "/video"})
+		err := mux.ServeStream(rec, req, "test", []string{upstream.URL + "/opaque", upstream.URL + "/generic", upstream.URL + "/video"})
 		cancel()
 		if err != nil || rec.Body.String() != payload {
 			t.Fatalf("iteration %d lost or mixed stream data", i)
 		}
+	}
+}
+
+func TestRelayPrefixAcrossReads(t *testing.T) {
+	body := bufio.NewReader(iotest.OneByteReader(strings.NewReader("#EXTM3U\nsegment.ts")))
+	if canRelayPayload(body) {
+		t.Fatal("accepted a playlist split across reads")
+	}
+	body = bufio.NewReader(iotest.OneByteReader(strings.NewReader("\x47\x40\x00\x10")))
+	if !canRelayPayload(body) || body.Buffered() != 1 {
+		t.Fatal("expected immediate acceptance after a single TS sync byte")
 	}
 }
