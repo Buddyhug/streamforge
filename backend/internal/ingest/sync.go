@@ -16,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/streamforge/backend/internal/crypto"
+	"github.com/streamforge/backend/internal/liveurl"
 )
 
 const batchSize = 3000
@@ -196,6 +197,7 @@ func (s *Service) ingestChannelsStream(
 			tvg_name        TEXT,
 			tvg_logo        TEXT,
 			stream_url_enc  BYTEA NOT NULL,
+			live_url_kind   TEXT NOT NULL,
 			catchup_attrs   JSONB NOT NULL
 		) ON COMMIT DROP
 	`)
@@ -239,7 +241,7 @@ func (s *Service) ingestChannelsStream(
 			pgx.Identifier{"tmp_provider_channels"},
 			[]string{
 				"category_id", "external_id", "raw_name", "normalized_name",
-				"tvg_id", "tvg_name", "tvg_logo", "stream_url_enc", "catchup_attrs",
+				"tvg_id", "tvg_name", "tvg_logo", "stream_url_enc", "live_url_kind", "catchup_attrs",
 			},
 			pgx.CopyFromRows(batchRows),
 		)
@@ -249,11 +251,11 @@ func (s *Service) ingestChannelsStream(
 		_, err = tx.Exec(ctx, `
 			INSERT INTO provider_channels (
 				source_id, category_id, external_id, raw_name, normalized_name,
-				tvg_id, tvg_name, tvg_logo, stream_url_enc, catchup_attrs, is_active, last_seen_at
+				tvg_id, tvg_name, tvg_logo, stream_url_enc, live_url_kind, catchup_attrs, is_active, last_seen_at
 			)
 			SELECT
 				$1, category_id, external_id, raw_name, normalized_name,
-				tvg_id, tvg_name, tvg_logo, stream_url_enc, catchup_attrs, TRUE, $2
+				tvg_id, tvg_name, tvg_logo, stream_url_enc, live_url_kind, catchup_attrs, TRUE, $2
 			FROM tmp_provider_channels
 			ON CONFLICT (source_id, external_id) DO UPDATE SET
 				category_id     = EXCLUDED.category_id,
@@ -263,6 +265,7 @@ func (s *Service) ingestChannelsStream(
 				tvg_name        = EXCLUDED.tvg_name,
 				tvg_logo        = EXCLUDED.tvg_logo,
 				stream_url_enc  = EXCLUDED.stream_url_enc,
+				live_url_kind   = EXCLUDED.live_url_kind,
 				catchup_attrs   = EXCLUDED.catchup_attrs,
 				is_active       = TRUE,
 				last_seen_at    = EXCLUDED.last_seen_at
@@ -290,6 +293,10 @@ func (s *Service) ingestChannelsStream(
 			catchupJSON = []byte("{}")
 		}
 
+		kind := liveurl.Generated
+		if !ch.GeneratedXC {
+			kind = liveurl.FixedKind(ch.StreamURL)
+		}
 		row := []any{
 			catID,
 			ch.ExternalID,
@@ -299,6 +306,7 @@ func (s *Service) ingestChannelsStream(
 			nullableText(ch.TvgName),
 			nullableText(ch.TvgLogo),
 			encURL,
+			kind,
 			catchupJSON,
 		}
 
@@ -585,7 +593,20 @@ func (s *Service) SyncXMLTVReader(ctx context.Context, epgSourceID uuid.UUID, r 
 		return nil, err
 	}
 	if programmesInserted == 0 {
-		return nil, fmt.Errorf("guide refresh yielded no programmes, keeping the previous guide")
+		// A channel-only catalog is valid input for guide matching, but
+		// must not replace a source that already has usable listings.
+		var hasListings bool
+		if err := tx.QueryRow(ctx, `
+			SELECT EXISTS (
+				SELECT 1 FROM epg_programmes p JOIN epg_channels c ON c.id = p.epg_channel_id
+				WHERE c.epg_source_id = $1 AND NOT p.is_aed_generated
+			)
+		`, epgSourceID).Scan(&hasListings); err != nil {
+			return nil, fmt.Errorf("checking existing guide: %w", err)
+		}
+		if channelsUpserted == 0 || hasListings {
+			return nil, fmt.Errorf("guide refresh yielded no programmes, keeping the previous guide")
+		}
 	}
 
 	if err := tx.Commit(ctx); err != nil {

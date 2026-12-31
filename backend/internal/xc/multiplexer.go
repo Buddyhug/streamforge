@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -43,7 +44,6 @@ type sharedTuner struct {
 
 	mu          sync.Mutex
 	subs        map[*subscriber]struct{}
-	done        chan struct{}
 	ready       chan struct{}
 	startErr    error
 	cancelUp    context.CancelFunc
@@ -160,7 +160,6 @@ func (m *StreamMultiplexer) ServeStream(
 			channelName: channelName,
 			startedAt:   time.Now().UTC(),
 			subs:        map[*subscriber]struct{}{sub: {}},
-			done:        make(chan struct{}),
 			ready:       make(chan struct{}),
 			cancelUp:    cancelUp,
 		}
@@ -196,8 +195,6 @@ func (m *StreamMultiplexer) ServeStream(
 		select {
 		case <-r.Context().Done():
 			return nil
-		case <-t.done:
-			return nil
 		case chunk, ok := <-sub.ch:
 			if !ok {
 				return nil
@@ -213,7 +210,6 @@ func (m *StreamMultiplexer) ServeStream(
 }
 
 func (m *StreamMultiplexer) pumpUpstream(ctx context.Context, t *sharedTuner, candidates []string, ua string) {
-	defer close(t.done)
 
 	var resp *http.Response
 	for _, target := range candidates {
@@ -227,7 +223,8 @@ func (m *StreamMultiplexer) pumpUpstream(ctx context.Context, t *sharedTuner, ca
 			req.Header.Set("User-Agent", "StreamForge-SharedTuner/1.0")
 		}
 		tryResp, err := m.httpClient.Do(req)
-		if err == nil && tryResp.StatusCode >= 200 && tryResp.StatusCode < 400 {
+		if err == nil && tryResp.StatusCode >= 200 && tryResp.StatusCode < 300 &&
+			!strings.Contains(strings.ToLower(tryResp.Header.Get("Content-Type")), "mpegurl") {
 			resp = tryResp
 			break
 		}
@@ -312,6 +309,11 @@ func (m *StreamMultiplexer) removeTuner(t *sharedTuner) {
 	m.mu.Lock()
 	t.mu.Lock()
 	t.stopped = true
+	// Only the pump sends to these queues. Closing them after its last
+	// write lets each viewer drain queued data before seeing EOF.
+	for sub := range t.subs {
+		close(sub.ch)
+	}
 	if t.graceTimer != nil {
 		t.graceTimer.Stop()
 		t.graceTimer = nil

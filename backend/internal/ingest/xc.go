@@ -270,6 +270,7 @@ func StreamXCLiveJSON(
 			TvgName:            rawName,
 			TvgLogo:            strings.TrimSpace(item.StreamIcon),
 			StreamURL:          streamURL,
+			GeneratedXC:        strings.TrimSpace(item.DirectSource) == "",
 			CatchupAttrs:       catchup,
 		}
 

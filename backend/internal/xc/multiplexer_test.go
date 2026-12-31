@@ -72,3 +72,29 @@ func TestSharedTunerMultiplexerSharesSingleUpstreamConnection(t *testing.T) {
 		t.Fatalf("expected 1 active tuner / 2 viewers / 1 connection saved, got %+v", snapDuring)
 	}
 }
+
+func TestFiniteStreamDrainsQueueAndSkipsManifest(t *testing.T) {
+	const payload = "final packet"
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/opaque" {
+			w.Header().Set("Content-Type", "application/vnd.apple.mpegurl")
+			_, _ = w.Write([]byte("#EXTM3U\npart.ts\n"))
+			return
+		}
+		w.Header().Set("Content-Type", "video/mp2t")
+		_, _ = w.Write([]byte(payload))
+	}))
+	defer upstream.Close()
+	mux := NewStreamMultiplexer()
+	defer mux.Close()
+	for i := 0; i < 20; i++ {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequestWithContext(ctx, http.MethodGet, "/fixture.ts", nil)
+		err := mux.ServeStream(rec, req, "test", []string{upstream.URL + "/opaque", upstream.URL + "/video"})
+		cancel()
+		if err != nil || rec.Body.String() != payload {
+			t.Fatalf("iteration %d lost or mixed stream data", i)
+		}
+	}
+}

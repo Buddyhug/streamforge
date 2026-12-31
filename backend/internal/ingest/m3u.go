@@ -22,6 +22,7 @@ type ParsedChannel struct {
 	TvgName            string
 	TvgLogo            string
 	StreamURL          string
+	GeneratedXC        bool
 	CatchupAttrs       map[string]string
 }
 
