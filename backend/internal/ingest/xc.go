@@ -135,6 +135,9 @@ func (c *XCClient) FetchCategoriesByAction(ctx context.Context, baseURL, usernam
 		}
 		items = append(items, item)
 	}
+	if err := finishXCArray(dec); err != nil {
+		return nil, err
+	}
 	return items, nil
 }
 
@@ -160,6 +163,9 @@ func ParseXCCategories(r io.Reader) (map[string]string, error) {
 		if id != "" {
 			cats[id] = strings.TrimSpace(item.CategoryName)
 		}
+	}
+	if err := finishXCArray(dec); err != nil {
+		return nil, err
 	}
 	return cats, nil
 }
@@ -272,5 +278,17 @@ func StreamXCLiveJSON(
 		}
 		count++
 	}
-	return count, nil
+	return count, finishXCArray(dec)
+}
+
+// More also returns false on EOF or a read error. Require the closing
+// delimiter and a clean end of response before committing a partial lineup.
+func finishXCArray(dec *json.Decoder) error {
+	if end, err := dec.Token(); err != nil || end != json.Delim(']') {
+		return fmt.Errorf("incomplete xc json array")
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		return fmt.Errorf("unexpected data or read error after xc json array")
+	}
+	return nil
 }

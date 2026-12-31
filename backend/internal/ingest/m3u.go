@@ -147,6 +147,9 @@ func StreamM3U(r io.Reader, onChannel func(ch ParsedChannel) error) (int, error)
 	if err := scanner.Err(); err != nil {
 		return count, fmt.Errorf("scanning m3u stream: %w", err)
 	}
+	if pending != nil {
+		return count, fmt.Errorf("incomplete m3u entry at end of playlist")
+	}
 	return count, nil
 }
 

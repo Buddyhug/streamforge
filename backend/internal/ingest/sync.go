@@ -321,6 +321,9 @@ func (s *Service) ingestChannelsStream(
 	if err := flushBatch(); err != nil {
 		return nil, err
 	}
+	if totalUpserted == 0 {
+		return nil, fmt.Errorf("source refresh yielded no channels, keeping the previous lineup")
+	}
 
 	// Mark channels absent from this sync as inactive (NEVER hard-delete!).
 	tag, err := tx.Exec(ctx, `
@@ -432,10 +435,17 @@ func (s *Service) SyncXMLTVReader(ctx context.Context, epgSourceID uuid.UUID, r 
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
-	// Delete previous non-AED programmes for this EPG source before streaming the fresh guide.
+	// Serialize replacements for a single source, even when the feed omits
+	// <channel> tags. A failed import rolls all changes back together.
+	if _, err := tx.Exec(ctx, `SELECT id FROM epg_sources WHERE id = $1 FOR UPDATE`, epgSourceID); err != nil {
+		return nil, fmt.Errorf("locking epg source: %w", err)
+	}
+
+	// Keep unexpired listings for any channels missing from the new guide.
 	_, err = tx.Exec(ctx, `
 		DELETE FROM epg_programmes
 		WHERE is_aed_generated = FALSE
+		  AND stop_time <= NOW()
 		  AND epg_channel_id IN (SELECT id FROM epg_channels WHERE epg_source_id = $1)
 	`, epgSourceID)
 	if err != nil {
@@ -458,6 +468,9 @@ func (s *Service) SyncXMLTVReader(ctx context.Context, epgSourceID uuid.UUID, r 
 		channelIDMap[xmltvID] = id
 	}
 	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("reading existing epg channels: %w", err)
+	}
 
 	ensureEPGChannel := func(ch ParsedEPGChannel) (uuid.UUID, error) {
 		var id uuid.UUID
@@ -478,12 +491,25 @@ func (s *Service) SyncXMLTVReader(ctx context.Context, epgSourceID uuid.UUID, r 
 	}
 
 	progRows := make([][]any, 0, batchSize)
+	replaced := make(map[uuid.UUID]bool)
+	var toReplace []uuid.UUID
 	programmesInserted := 0
 	channelsUpserted := 0
 
 	flushProgrammes := func() error {
 		if len(progRows) == 0 {
 			return nil
+		}
+		// Replace each channel once, before its first batch. A channel may
+		// occur in many batches, and a channel tag alone is not a schedule.
+		if len(toReplace) > 0 {
+			if _, err := tx.Exec(ctx, `
+				DELETE FROM epg_programmes
+				WHERE is_aed_generated = FALSE AND epg_channel_id = ANY($1::uuid[])
+			`, toReplace); err != nil {
+				return fmt.Errorf("replacing channel programmes: %w", err)
+			}
+			toReplace = toReplace[:0]
 		}
 		_, err := tx.CopyFrom(
 			ctx,
@@ -527,6 +553,10 @@ func (s *Service) SyncXMLTVReader(ctx context.Context, epgSourceID uuid.UUID, r 
 				}
 				channelsUpserted++
 			}
+			if !replaced[chUUID] {
+				replaced[chUUID] = true
+				toReplace = append(toReplace, chUUID)
+			}
 			progRows = append(progRows, []any{
 				chUUID,
 				p.StartTime,
@@ -553,6 +583,9 @@ func (s *Service) SyncXMLTVReader(ctx context.Context, epgSourceID uuid.UUID, r 
 	}
 	if err := flushProgrammes(); err != nil {
 		return nil, err
+	}
+	if programmesInserted == 0 {
+		return nil, fmt.Errorf("guide refresh yielded no programmes, keeping the previous guide")
 	}
 
 	if err := tx.Commit(ctx); err != nil {
